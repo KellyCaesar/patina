@@ -53,6 +53,33 @@ pub const CSV_ACTIVITY_VERSION: i64 = 31;
 pub const DOMAIN_FAVICONS_VERSION: i64 = 32;
 pub const TITLE_DICTIONARY_VERSION: i64 = 33;
 pub const UPGRADE_CLEANUP_VERSION: i64 = 34;
+pub const INPUT_USAGE_VERSION: i64 = 35;
+pub const INPUT_USAGE_SQL: &str = "
+CREATE TABLE IF NOT EXISTS input_usage (
+    minute_start_ms INTEGER NOT NULL CHECK(minute_start_ms >= 0 AND minute_start_ms % 60000 = 0),
+    exe_name TEXT NOT NULL,
+    keys INTEGER NOT NULL DEFAULT 0 CHECK(keys >= 0),
+    left_clicks INTEGER NOT NULL DEFAULT 0 CHECK(left_clicks >= 0),
+    right_clicks INTEGER NOT NULL DEFAULT 0 CHECK(right_clicks >= 0),
+    middle_clicks INTEGER NOT NULL DEFAULT 0 CHECK(middle_clicks >= 0),
+    scroll_ticks INTEGER NOT NULL DEFAULT 0 CHECK(scroll_ticks >= 0),
+    mouse_distance_mm INTEGER NOT NULL DEFAULT 0 CHECK(mouse_distance_mm >= 0),
+    PRIMARY KEY (minute_start_ms, exe_name)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_input_usage_exe_minute ON input_usage(exe_name, minute_start_ms);
+CREATE TABLE IF NOT EXISTS key_usage (
+    hour_start_ms INTEGER NOT NULL CHECK(hour_start_ms >= 0 AND hour_start_ms % 3600000 = 0),
+    virtual_key INTEGER NOT NULL CHECK(virtual_key BETWEEN 0 AND 255),
+    count INTEGER NOT NULL CHECK(count > 0),
+    PRIMARY KEY (hour_start_ms, virtual_key)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS shortcut_usage (
+    day_key TEXT NOT NULL CHECK(day_key <> ''),
+    combo TEXT NOT NULL CHECK(combo <> ''),
+    count INTEGER NOT NULL CHECK(count > 0),
+    PRIMARY KEY (day_key, combo)
+) WITHOUT ROWID;
+";
 pub const CSV_ACTIVITY_SQL: &str = "
 CREATE TABLE IF NOT EXISTS import_csv_activity (
     fingerprint TEXT PRIMARY KEY NOT NULL,
@@ -1396,6 +1423,11 @@ pub fn tracker_migrations() -> Vec<Migration> {
             version: UPGRADE_CLEANUP_VERSION,
             description: "bind upgrade snapshot cleanup to a local receipt",
             sql: "CREATE TABLE IF NOT EXISTS storage_upgrade_cleanup(id INTEGER PRIMARY KEY CHECK(id=1), receipt TEXT NOT NULL, blocked INTEGER NOT NULL DEFAULT 0)",
+        },
+        Migration {
+            version: INPUT_USAGE_VERSION,
+            description: "create_input_usage_tables",
+            sql: INPUT_USAGE_SQL,
         },
     ]
 }

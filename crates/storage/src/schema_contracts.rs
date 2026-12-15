@@ -433,6 +433,32 @@ pub async fn has_title_dictionary(pool: &Pool<Sqlite>) -> Result<bool, String> {
         .fetch_one(pool).await.map_err(|e|e.to_string())
 }
 
+pub async fn has_input_usage_schema(pool: &Pool<Sqlite>) -> Result<bool, String> {
+    let usage = table_columns(pool, "input_usage").await?;
+    let keys = table_columns(pool, "key_usage").await?;
+    let shortcuts = table_columns(pool, "shortcut_usage").await?;
+    let indexes = table_indexes(pool, "input_usage").await?;
+    Ok([
+        "minute_start_ms",
+        "exe_name",
+        "keys",
+        "left_clicks",
+        "right_clicks",
+        "middle_clicks",
+        "scroll_ticks",
+        "mouse_distance_mm",
+    ]
+    .iter()
+    .all(|column| usage.contains(*column))
+        && ["hour_start_ms", "virtual_key", "count"]
+            .iter()
+            .all(|column| keys.contains(*column))
+        && ["day_key", "combo", "count"]
+            .iter()
+            .all(|column| shortcuts.contains(*column))
+        && indexes.contains("idx_input_usage_exe_minute"))
+}
+
 pub(super) async fn has_upgrade_cleanup(pool: &Pool<Sqlite>) -> Result<bool, String> {
     sqlx::query_scalar(
         "SELECT count(*)=3 FROM pragma_table_info('storage_upgrade_cleanup') WHERE
@@ -548,11 +574,17 @@ pub(super) async fn schema_revision_limit(pool: &Pool<Sqlite>) -> Result<usize, 
             revision_limit == crate::schema::DOMAIN_FAVICONS_VERSION as usize
                 && has_title_dictionary(pool).await?,
         );
-    Ok(revision_limit
+    let revision_limit = revision_limit
         + usize::from(
             revision_limit == crate::schema::TITLE_DICTIONARY_VERSION as usize
                 && has_upgrade_cleanup(pool).await?,
-        ))
+        );
+    let revision_limit = revision_limit
+        + usize::from(
+            revision_limit == crate::schema::UPGRADE_CLEANUP_VERSION as usize
+                && has_input_usage_schema(pool).await?,
+        );
+    Ok(revision_limit)
 }
 
 #[cfg(test)]
@@ -569,6 +601,13 @@ mod tests {
             .await
             .unwrap();
         assert!(has_scheduled_backup_schema(&pool).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn input_usage_contract_matches_migration_schema() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        pool.execute(crate::schema::INPUT_USAGE_SQL).await.unwrap();
+        assert!(has_input_usage_schema(&pool).await.unwrap());
     }
 
     #[tokio::test]
