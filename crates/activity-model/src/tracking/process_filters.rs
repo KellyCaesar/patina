@@ -1,4 +1,8 @@
 use super::session_identity::WindowTrackingCandidate;
+use crate::lifecycle_detection::{
+    executable_stem, executable_tokens, has_lifecycle_filename_marker, has_lifecycle_title_marker,
+    is_standalone_uninstaller, is_version_like, is_versioned_build,
+};
 
 // Sorted for binary search across live sampling, imported facts and classification.
 // Window titles and process-name heuristics need context and stay out of this list.
@@ -73,7 +77,13 @@ pub fn should_track(exe_name: &str) -> bool {
         return false;
     }
 
-    if is_lifecycle_utility_process(&lower_name) {
+    let filename = lower_name.rsplit(['\\', '/']).next().unwrap_or_default();
+    // The added filename rules apply at sampling time. Existing activity
+    // facts still use the historical read model's filters.
+    if is_lifecycle_utility_process(&lower_name)
+        || is_chinese_lifecycle_filename(executable_stem(filename))
+        || is_douyin_download_installer(filename)
+    {
         return false;
     }
 
@@ -115,213 +125,134 @@ pub(super) fn is_desktop_shell_window(window: WindowTrackingCandidate<'_>) -> bo
 }
 
 pub(super) fn is_lifecycle_utility_window(window: WindowTrackingCandidate<'_>) -> bool {
-    if !is_lifecycle_metadata_candidate_executable(window.exe_name) {
-        return false;
+    let filename = crate::classification::canonical_exe(window.exe_name);
+    let stem = executable_stem(filename.rsplit(['\\', '/']).next().unwrap_or_default());
+    if executable_tokens(stem).any(is_lifecycle_title_candidate) {
+        return !is_standalone_uninstaller(stem) && has_explicit_lifecycle_title(window.title);
     }
+    is_versioned_build(executable_stem(&filename)) && has_lifecycle_metadata_signal(window.title)
+}
 
-    has_lifecycle_metadata_signal(window.title)
+fn is_lifecycle_title_candidate(token: &str) -> bool {
+    matches!(token, "downloader" | "bootstrapper" | "websetup" | "stub")
+        || [
+            "setup",
+            "installer",
+            "uninstaller",
+            "updater",
+            "bootstrapper",
+            "downloader",
+        ]
+        .iter()
+        .any(|suffix| {
+            token
+                .strip_suffix(suffix)
+                .is_some_and(|prefix| prefix.len() >= 2)
+        })
+}
+
+fn has_explicit_lifecycle_title(title: &str) -> bool {
+    let title = title.trim().to_ascii_lowercase();
+    matches!(
+        title.as_str(),
+        "setup" | "installer" | "uninstaller" | "updater"
+    ) || [
+        " setup",
+        " installer",
+        " uninstaller",
+        " updater",
+        "setup wizard",
+        "installation wizard",
+        "uninstall wizard",
+        "update wizard",
+        "安装向导",
+        "安装程序",
+        "卸载程序",
+        "更新程序",
+        " 安装",
+        " 卸载",
+    ]
+    .iter()
+    .any(|suffix| title.ends_with(suffix))
+        || [
+            "setup - ",
+            "install - ",
+            "uninstall - ",
+            "installing ",
+            "uninstalling ",
+            "updating ",
+            "安装 - ",
+            "卸载 - ",
+            "正在安装",
+            "正在卸载",
+            "正在更新",
+        ]
+        .iter()
+        .any(|prefix| title.starts_with(prefix))
 }
 
 fn is_lifecycle_utility_process(lower_name: &str) -> bool {
-    let normalized = lower_name.trim().trim_matches('"');
-    let stem = normalized.strip_suffix(".exe").unwrap_or(normalized);
-
-    if stem.is_empty() {
-        return false;
-    }
-
-    if is_standalone_uninstaller_app_stem(stem) {
-        return false;
-    }
-
-    if matches!(
-        stem,
-        "setup"
-            | "install"
-            | "installer"
-            | "uninstall"
-            | "uninstaller"
-            | "unins"
-            | "unins000"
-            | "update"
-            | "updater"
-            | "upgrade"
-            | "remove"
-            | "maintenance"
-            | "maintenancetool"
-    ) {
-        return true;
-    }
-
-    let mut tokens = stem
-        .split(|ch: char| ch == '-' || ch == '_' || ch == '.' || ch.is_whitespace())
-        .filter(|token| !token.is_empty());
-
-    let first = tokens.next();
-    let second = tokens.next();
-    if first.is_none() || second.is_none() {
-        return false;
-    }
-
-    std::iter::once(first.unwrap())
-        .chain(std::iter::once(second.unwrap()))
-        .chain(tokens)
-        .any(|token| {
-            matches!(
-                token,
-                "setup"
-                    | "install"
-                    | "installer"
-                    | "uninstall"
-                    | "uninstaller"
-                    | "unins"
-                    | "unins000"
-                    | "update"
-                    | "updater"
-                    | "upgrade"
-                    | "remove"
-                    | "maintenance"
-                    | "maintenancetool"
-            )
-        })
+    let stem = executable_stem(lower_name.trim().trim_matches('"'));
+    has_lifecycle_filename_marker(stem) && !is_standalone_uninstaller(stem)
 }
 
 fn is_temporary_executable_process(lower_name: &str) -> bool {
     lower_name.trim().trim_matches('"').ends_with(".tmp")
 }
 
-fn is_standalone_uninstaller_app_stem(stem: &str) -> bool {
-    let compact: String = stem
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric())
-        .collect();
-
-    matches!(
-        compact.as_str(),
-        "geek"
-            | "geekuninstaller"
-            | "revouninstaller"
-            | "revouninstallerpro"
-            | "iobituninstaller"
-            | "hibituninstaller"
-            | "bcuninstaller"
-            | "bulkcrapuninstaller"
-            | "uninstalr"
-    )
+fn is_chinese_lifecycle_filename(stem: &str) -> bool {
+    ["安装包", "安装程序", "卸载程序", "更新程序"]
+        .iter()
+        .filter_map(|marker| stem.rsplit_once(marker))
+        .any(|(_, tail)| {
+            tail.is_empty()
+                || (tail.starts_with(['-', '_', '.', ' '])
+                    && executable_tokens(tail).all(|token| {
+                        is_version_like(token)
+                            || matches!(
+                                token,
+                                "win"
+                                    | "win32"
+                                    | "windows"
+                                    | "x64"
+                                    | "x86"
+                                    | "amd64"
+                                    | "arm64"
+                                    | "ia32"
+                            )
+                    }))
+        })
 }
 
-fn is_lifecycle_metadata_candidate_executable(exe_name: &str) -> bool {
-    let normalized = exe_name.trim().trim_matches('"').to_lowercase();
-    let stem = normalized
-        .strip_suffix(".exe")
-        .unwrap_or(normalized.as_str());
-    if stem.is_empty() {
+// Keep this rule tied to the observed installer naming scheme. Downloaders
+// from other vendors can be standalone apps even with version and build tags.
+fn is_douyin_download_installer(filename: &str) -> bool {
+    let Some(package) = filename
+        .strip_prefix("douyin-downloader-")
+        .and_then(|name| name.strip_suffix(".exe"))
+    else {
         return false;
-    }
-
-    let tokens: Vec<&str> = stem
-        .split(|ch: char| ch == '-' || ch == '_' || ch == '.' || ch.is_whitespace())
-        .filter(|token| !token.is_empty())
-        .collect();
-    if tokens.len() < 2 {
+    };
+    let Some((version, distribution)) = package.split_once("-win32-") else {
         return false;
-    }
-
-    let has_version = tokens.iter().any(|token| is_version_like_token(token));
-    if !has_version {
+    };
+    let Some((architecture, channel_id)) = distribution.split_once("-douyincold-wid-") else {
         return false;
-    }
+    };
 
-    tokens.iter().any(|token| {
-        matches!(
-            *token,
-            "win"
-                | "windows"
-                | "x64"
-                | "x86"
-                | "amd64"
-                | "arm64"
-                | "ia32"
-                | "portable"
-                | "release"
-                | "latest"
-                | "beta"
-                | "alpha"
-                | "nightly"
-                | "stable"
-                | "desktop"
-                | "app"
-        )
-    })
-}
-
-fn is_version_like_token(token: &str) -> bool {
-    let raw = token.trim();
-    if raw.is_empty() {
-        return false;
-    }
-
-    let version = raw.strip_prefix('v').unwrap_or(raw);
-    if version.chars().all(|ch| ch.is_ascii_digit()) {
-        return true;
-    }
-
-    let mut segment_count = 0usize;
-    for segment in version.split('.') {
-        if segment.is_empty() || !segment.chars().all(|ch| ch.is_ascii_digit()) {
-            return false;
-        }
-        segment_count += 1;
-    }
-
-    (2..=6).contains(&segment_count)
+    version.starts_with('v')
+        && version.contains('.')
+        && is_version_like(version)
+        && matches!(architecture, "ia32" | "x64" | "arm64")
+        && !channel_id.is_empty()
+        && channel_id.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
 fn has_lifecycle_metadata_signal(value: &str) -> bool {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-
-    if trimmed.contains("安装")
-        || trimmed.contains("卸载")
-        || trimmed.contains("更新")
-        || trimmed.contains("维护工具")
-        || trimmed.contains("瀹夎")
-        || trimmed.contains("鍗歌浇")
-        || trimmed.contains("鏇存柊")
-        || trimmed.contains("缁存姢宸ュ叿")
-    {
-        return true;
-    }
-
-    trimmed
-        .to_lowercase()
-        .split(|ch: char| !ch.is_ascii_alphanumeric())
-        .filter(|token| !token.is_empty())
-        .any(|token| {
-            matches!(
-                token,
-                "setup"
-                    | "install"
-                    | "installer"
-                    | "installation"
-                    | "installing"
-                    | "uninstall"
-                    | "uninstaller"
-                    | "uninstallation"
-                    | "uninstalling"
-                    | "unins"
-                    | "unins000"
-                    | "update"
-                    | "updater"
-                    | "updating"
-                    | "upgrade"
-                    | "remove"
-                    | "maintenance"
-                    | "maintenancetool"
-            )
-        })
+    has_lifecycle_title_marker(value)
+        || ["瀹夎", "鍗歌浇", "鏇存柊", "缁存姢宸ュ叿"]
+            .iter()
+            .any(|marker| value.contains(marker))
 }
 
 fn is_likely_system_process(lower_name: &str) -> bool {
@@ -424,6 +355,81 @@ mod tests {
                 name[i..].make_ascii_uppercase();
                 assert_eq!(should_track(&name), trackable, "{name}");
             }
+        }
+    }
+
+    #[test]
+    fn douyin_download_installer_is_skipped_even_with_only_a_brand_title() {
+        let installer = "douyin-downloader-v8.7.0-win32-ia32-douyincold-wid-ab12cd34ef.exe";
+        let title = "【抖音】记录美好生活";
+        for name in [installer.to_owned(), installer.to_ascii_uppercase()] {
+            let window = WindowTrackingCandidate::from_window_fields(
+                &name,
+                title,
+                "Chrome_WidgetWin_1",
+                false,
+            );
+            assert!(!is_trackable_window(Some(window)), "{name}");
+            assert!(should_track_activity_fact(&name, "抖音", title), "{name}");
+            assert!(is_classifiable_app(&name), "{name}");
+        }
+
+        for name in [
+            "douyin.exe",
+            "douyin-downloader.exe",
+            "video-downloader-v8.7.0-win32-ia32-douyincold-wid-ab12cd34ef.exe",
+            "douyin-downloader-v8.7.0-win32-ia32-portable.exe",
+        ] {
+            assert!(should_track(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn foreground_recognizes_additional_installers_without_excluding_regular_tools() {
+        for (exe, title, trackable) in [
+            ("Reader安装包-1.2.3.exe", "Reader", false),
+            ("Reader卸载程序.exe", "Reader", false),
+            ("Reader更新程序.exe", "Reader", false),
+            ("ChromeSetup.exe", "Google Chrome Installer", false),
+            (
+                "VSCodeUserSetup-x64-1.95.exe",
+                "Setup - Microsoft Visual Studio Code (User)",
+                false,
+            ),
+            ("Reader-bootstrapper.exe", "Reader Setup Wizard", false),
+            ("Reader-download-stub.exe", "正在安装 Reader", false),
+            ("Reader-downloader.exe", "Reader 安装向导", false),
+            ("Reader安装包管理器.exe", "Reader 安装包管理器", true),
+            ("Reader安装包-管理器.exe", "Reader 安装包管理器", true),
+            ("Reader安装包-portable.exe", "Reader Portable", true),
+            ("ReaderSetup.exe", "Reader Documents", true),
+            ("Reader-downloader.exe", "Reader Downloads", true),
+            (
+                "VideoDownloader-v3.2-win32-x64.exe",
+                "Windows 安装教程",
+                true,
+            ),
+            (
+                "Video-Downloader-v3.2-win32-x64.exe",
+                "Windows 安装教程",
+                true,
+            ),
+            (
+                "Video-Downloader-v3.2-win32-x64.exe",
+                "Installation guide",
+                true,
+            ),
+            ("Geek-Uninstaller.exe", "Geek Uninstaller", true),
+            ("7-ZipPortable.exe", "7-Zip", true),
+            ("EpicGamesLauncher.exe", "Epic Games Launcher", true),
+            ("Chrome.exe", "Installing Windows", true),
+        ] {
+            let window = WindowTrackingCandidate::from_window_fields(exe, title, "Window", false);
+            assert_eq!(
+                is_trackable_window(Some(window)),
+                trackable,
+                "{exe} / {title}"
+            );
         }
     }
 

@@ -617,6 +617,30 @@ mod tests {
     }
 
     #[test]
+    fn download_installer_does_not_create_a_foreground_session() {
+        let browser = make_window(&[("exe_name", "Chrome.exe"), ("title", "抖音下载")]);
+        let installer = make_window(&[
+            (
+                "exe_name",
+                "douyin-downloader-v8.7.0-win32-ia32-douyincold-wid-ab12cd34ef.exe",
+            ),
+            ("title", "【抖音】记录美好生活"),
+        ]);
+        let douyin = make_window(&[
+            ("exe_name", "douyin.exe"),
+            ("title", "【抖音】记录美好生活"),
+        ]);
+
+        let enter_installer = transition::plan_window_transition(Some(&browser), &installer, 1_000);
+        assert!(enter_installer.should_end_previous);
+        assert!(!enter_installer.should_start_next);
+
+        let enter_app = transition::plan_window_transition(Some(&installer), &douyin, 2_000);
+        assert!(!enter_app.should_end_previous);
+        assert!(enter_app.should_start_next);
+    }
+
+    #[test]
     fn watchdog_seal_only_triggers_once_per_stale_sample() {
         assert!(!watchdog::should_watchdog_seal(None, None, 20_000));
         assert!(!watchdog::should_watchdog_seal(Some(10_000), None, 18_000));
