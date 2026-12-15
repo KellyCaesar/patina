@@ -14,6 +14,8 @@ mod lifecycle_detection;
 pub mod reminder_schedule;
 mod schedule_calendar;
 pub mod settings;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod tool_notifications;
 pub mod tools;
 pub mod tracking;

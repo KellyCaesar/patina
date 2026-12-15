@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[features]
+testing = []
+
 [dependencies]
 patina-i18n = { path = "../i18n" }
 chrono = "0.4"
