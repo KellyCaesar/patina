@@ -221,6 +221,7 @@ struct KeyBucket {
 pub struct InputAggregator {
     usage: Option<UsageBucket>,
     key_bucket: Option<KeyBucket>,
+    mm_carry: f64,
 }
 
 impl InputAggregator {
@@ -256,6 +257,70 @@ impl InputAggregator {
                 counts: [0; 256],
             });
             bucket.counts[usize::from(vk)] += 1;
+        }
+    }
+
+    /// Record one mouse button press.
+    pub fn record_click(
+        &mut self,
+        now_ms: i64,
+        exe_name: Option<&str>,
+        button: MouseButton,
+        flags: crate::settings::InputCollectionFlags,
+        out: &mut InputFlush,
+    ) {
+        let Some(exe_name) = exe_name.filter(|_| flags.totals) else {
+            return;
+        };
+        let counts = &mut self.usage_bucket(now_ms, exe_name, out).counts;
+        match button {
+            MouseButton::Left => counts.left_clicks += 1,
+            MouseButton::Right => counts.right_clicks += 1,
+            MouseButton::Middle => counts.middle_clicks += 1,
+        }
+    }
+
+    /// Record vertical wheel ticks already converted from raw wheel deltas.
+    pub fn record_scroll(
+        &mut self,
+        now_ms: i64,
+        exe_name: Option<&str>,
+        ticks: i64,
+        flags: crate::settings::InputCollectionFlags,
+        out: &mut InputFlush,
+    ) {
+        if ticks <= 0 {
+            return;
+        }
+        let Some(exe_name) = exe_name.filter(|_| flags.totals) else {
+            return;
+        };
+        self.usage_bucket(now_ms, exe_name, out).counts.scroll_ticks += ticks;
+    }
+
+    /// Record pointer travel in millimetres. Sub-millimetre remainders carry
+    /// across calls and buckets so rounding does not systematically lose distance.
+    pub fn record_pointer_distance(
+        &mut self,
+        now_ms: i64,
+        exe_name: Option<&str>,
+        millimetres: f64,
+        flags: crate::settings::InputCollectionFlags,
+        out: &mut InputFlush,
+    ) {
+        if !millimetres.is_finite() || millimetres <= 0.0 {
+            return;
+        }
+        let Some(exe_name) = exe_name.filter(|_| flags.totals) else {
+            return;
+        };
+        let total = self.mm_carry + millimetres;
+        let whole = total.floor();
+        self.mm_carry = total - whole;
+        if whole >= 1.0 {
+            self.usage_bucket(now_ms, exe_name, out)
+                .counts
+                .mouse_distance_mm += whole as i64;
         }
     }
 
@@ -320,6 +385,85 @@ pub fn minute_floor(now_ms: i64) -> i64 {
 
 pub fn hour_floor(now_ms: i64) -> i64 {
     now_ms.div_euclid(3_600_000) * 3_600_000
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseButton {
+    Left,
+    Right,
+    Middle,
+}
+
+/// One Windows wheel notch. Raw deltas are summed as absolute values and only
+/// whole notches become statistics; the remainder stays in memory.
+pub const WHEEL_DELTA: i32 = 120;
+
+/// Raw pointer events that jump further than this in one sample are treated as
+/// cursor warps (for example a program moving the pointer) and add no distance.
+pub const MAX_POINTER_JUMP_PX: f64 = 1500.0;
+const MILLIMETRES_PER_INCH: f64 = 25.4;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct WheelAccumulator {
+    remainder: i32,
+}
+
+impl WheelAccumulator {
+    /// Feed an unsigned wheel delta magnitude. Returns completed notches.
+    pub fn push(&mut self, delta: i32) -> i64 {
+        self.remainder = self.remainder.saturating_add(delta.abs());
+        let ticks = self.remainder / WHEEL_DELTA;
+        self.remainder %= WHEEL_DELTA;
+        i64::from(ticks)
+    }
+
+    pub fn pending(&self) -> i32 {
+        self.remainder
+    }
+
+    pub fn reset(&mut self) {
+        self.remainder = 0;
+    }
+}
+
+/// Converts successive cursor positions into whole millimetres using the
+/// effective DPI of the monitor under the pointer.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct PointerMotion {
+    last: Option<(i32, i32)>,
+    pending_mm: f64,
+}
+
+impl PointerMotion {
+    pub fn observe(&mut self, x: i32, y: i32, dpi: f64) -> i64 {
+        let Some((last_x, last_y)) = self.last.replace((x, y)) else {
+            return 0;
+        };
+        if !dpi.is_finite() || dpi <= 0.0 {
+            return 0;
+        }
+        let dx = f64::from(x) - f64::from(last_x);
+        let dy = f64::from(y) - f64::from(last_y);
+        let pixels = (dx * dx + dy * dy).sqrt();
+        if pixels <= 0.0 || pixels >= MAX_POINTER_JUMP_PX {
+            return 0;
+        }
+        let total = self.pending_mm + pixels / dpi * MILLIMETRES_PER_INCH;
+        let whole = total.floor();
+        self.pending_mm = total - whole;
+        whole as i64
+    }
+
+    pub fn pending_mm(&self) -> f64 {
+        self.pending_mm
+    }
+
+    /// Drops the reference point and fractional remainder after lock, sleep,
+    /// pause or a monitor layout change.
+    pub fn reset(&mut self) {
+        self.last = None;
+        self.pending_mm = 0.0;
+    }
 }
 
 /// Display label for a virtual key, used by reports and keyboard heatmaps.
@@ -594,5 +738,171 @@ mod tests {
         assert_eq!(virtual_key_name(0x7B), Some("F12"));
         assert_eq!(virtual_key_name(VK_TAB), Some("Tab"));
         assert_eq!(virtual_key_name(0xFE), None);
+    }
+
+    #[test]
+    fn wheel_accumulates_partial_notches_and_survives_reset() {
+        let mut wheel = WheelAccumulator::default();
+        assert_eq!(wheel.push(60), 0);
+        assert_eq!(wheel.push(60), 1);
+        assert_eq!(wheel.push(240), 2);
+        assert_eq!(wheel.push(-119), 0);
+        assert_eq!(wheel.pending(), 119);
+        assert_eq!(wheel.push(1), 1);
+        assert_eq!(wheel.pending(), 0);
+        wheel.push(60);
+        wheel.reset();
+        assert_eq!(wheel.pending(), 0);
+    }
+
+    #[test]
+    fn pointer_motion_converts_dpi_distance_and_skips_jumps() {
+        let mut motion = PointerMotion::default();
+        assert_eq!(motion.observe(100, 100, 96.0), 0);
+        // 96 px at 96 DPI is 25.4 mm; whole millimetres emit, fractions carry.
+        assert_eq!(motion.observe(196, 100, 96.0), 25);
+        assert_eq!(motion.observe(292, 100, 96.0), 25);
+        assert_eq!(motion.observe(388, 100, 96.0), 26);
+        assert!((motion.pending_mm() - 0.2).abs() < 1e-9);
+
+        // A warp updates the reference point but contributes no distance.
+        assert_eq!(motion.observe(3000, 100, 96.0), 0);
+        assert_eq!(motion.observe(3010, 100, 96.0), 2);
+        // Invalid DPI is ignored and keeps the last point.
+        assert_eq!(motion.observe(3020, 100, 0.0), 0);
+        assert_eq!(motion.observe(3020, 100, 96.0), 0);
+        motion.reset();
+        assert_eq!(motion.observe(3020, 100, 96.0), 0);
+        assert_eq!(motion.observe(3020, 100, 96.0), 0);
+    }
+
+    #[test]
+    fn aggregator_records_mouse_clicks_scroll_and_carried_distance() {
+        let base = 1_800_000_000_000i64;
+        let mut aggregator = InputAggregator::new();
+        let mut out = InputFlush::default();
+        aggregator.record_click(
+            base,
+            Some("editor.exe"),
+            MouseButton::Left,
+            TOTALS_ONLY,
+            &mut out,
+        );
+        aggregator.record_click(
+            base + 1,
+            Some("editor.exe"),
+            MouseButton::Left,
+            TOTALS_ONLY,
+            &mut out,
+        );
+        aggregator.record_click(
+            base + 2,
+            Some("editor.exe"),
+            MouseButton::Right,
+            TOTALS_ONLY,
+            &mut out,
+        );
+        aggregator.record_click(
+            base + 3,
+            Some("editor.exe"),
+            MouseButton::Middle,
+            TOTALS_ONLY,
+            &mut out,
+        );
+        aggregator.record_scroll(base + 4, Some("editor.exe"), 3, TOTALS_ONLY, &mut out);
+        aggregator.record_scroll(base + 5, Some("editor.exe"), 0, TOTALS_ONLY, &mut out);
+        aggregator.record_scroll(base + 6, Some("editor.exe"), -2, TOTALS_ONLY, &mut out);
+        aggregator.record_pointer_distance(
+            base + 7,
+            Some("editor.exe"),
+            0.6,
+            TOTALS_ONLY,
+            &mut out,
+        );
+        aggregator.record_pointer_distance(
+            base + 8,
+            Some("editor.exe"),
+            0.6,
+            TOTALS_ONLY,
+            &mut out,
+        );
+        aggregator.record_pointer_distance(
+            base + 9,
+            Some("editor.exe"),
+            f64::NAN,
+            TOTALS_ONLY,
+            &mut out,
+        );
+        aggregator.flush(&mut out);
+
+        assert_eq!(out.usage.len(), 1);
+        let counts = out.usage[0].counts;
+        assert_eq!(counts.left_clicks, 2);
+        assert_eq!(counts.right_clicks, 1);
+        assert_eq!(counts.middle_clicks, 1);
+        assert_eq!(counts.scroll_ticks, 3);
+        assert_eq!(counts.mouse_distance_mm, 1);
+        assert_eq!(counts.keys, 0);
+    }
+
+    #[test]
+    fn mouse_distance_remainder_carries_across_minute_and_app_changes() {
+        let base = 1_800_000_000_000i64;
+        let mut aggregator = InputAggregator::new();
+        let mut out = InputFlush::default();
+        aggregator.record_pointer_distance(
+            base + 50_000,
+            Some("editor.exe"),
+            0.4,
+            TOTALS_ONLY,
+            &mut out,
+        );
+        aggregator.record_pointer_distance(
+            base + 61_000,
+            Some("browser.exe"),
+            0.4,
+            TOTALS_ONLY,
+            &mut out,
+        );
+        aggregator.record_pointer_distance(
+            base + 62_000,
+            Some("browser.exe"),
+            0.4,
+            TOTALS_ONLY,
+            &mut out,
+        );
+        aggregator.flush(&mut out);
+        assert_eq!(out.usage.len(), 1);
+        assert_eq!(out.usage[0].exe_name, "browser.exe");
+        assert_eq!(out.usage[0].minute_start_ms, base + 60_000);
+        assert_eq!(out.usage[0].counts.mouse_distance_mm, 1);
+    }
+
+    #[test]
+    fn mouse_events_respect_privacy_flags_and_foreground_eligibility() {
+        let base = 1_800_000_000_000i64;
+        let mut aggregator = InputAggregator::new();
+        let mut out = InputFlush::default();
+        aggregator.record_click(base, None, MouseButton::Left, TOTALS_ONLY, &mut out);
+        aggregator.record_scroll(
+            base,
+            Some("editor.exe"),
+            2,
+            InputCollectionFlags::NONE,
+            &mut out,
+        );
+        aggregator.record_pointer_distance(base, None, 40.0, TOTALS_ONLY, &mut out);
+        aggregator.record_click(
+            base,
+            Some("editor.exe"),
+            MouseButton::Left,
+            TOTALS_ONLY,
+            &mut out,
+        );
+        aggregator.flush(&mut out);
+        assert_eq!(out.usage.len(), 1);
+        assert_eq!(out.usage[0].counts.left_clicks, 1);
+        assert_eq!(out.usage[0].counts.scroll_ticks, 0);
+        assert_eq!(out.usage[0].counts.mouse_distance_mm, 0);
     }
 }
