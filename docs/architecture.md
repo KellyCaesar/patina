@@ -94,6 +94,16 @@ helper 的未处理异常使用预留的固定大小共享记录保存异常码�
 
 新增事实表通过追加迁移进入现有库，不回填过去的排除空白。新版恢复不含匿名集合的历史 SQLite 快照时，匿名集合为空。旧程序不能被视为新 schema 的安全写入器；回退须使用升级前备份与对应版本的正式恢复路径，不能直接让旧程序续写升级后的数据库。
 
+### 键鼠统计与陪伴模块
+
+可选扩展按数据域拆分为输入统计与陪伴两部分。所有新增采集默认关闭，扩展偏好保存在 `settings` 的 `input_tracking_enabled`、`input_key_details_enabled`、`input_shortcuts_enabled` 和 `companion_mode_enabled` 中，由 `ExtensionSettings` 统一解析；详细键位和快捷键开关只在输入统计开启时生效。
+
+- 纯规则归 `crates/activity-model/src/input_usage.rs`：重复按键过滤、虚拟键码规范化、白名单快捷键匹配、分钟与逻辑日聚合和隐私开关判定不依赖 Windows 或 SQLite。采样端只把规范化事件交给规则层。
+- 原生采集归 `crates/windows-integration`：Raw Input 键盘与鼠标事件由常驻宿主接收，只记录计数和位移。暂停、排除应用、匿名统计、锁屏和休眠期间停止对应聚合，不补记停机时间。
+- 持久化归活动数据层，迁移只追加新表：`input_usage` 保存按应用及分钟汇总的键鼠计数，`key_usage` 保存小时与键位频次，`shortcut_usage` 保存逻辑日与白名单组合频次，`companion_preferences` 保存陪伴模式与仪式偏好。后续阶段的成就、仪式和健康历史同样经过既有数据层读写，并纳入清理、导出和备份合并边界。
+- 常驻宿主仍是唯一数据库写入者，周期批量提交聚合结果；窗口进程通过桌面协议查询统计、生成报告和修改偏好，不直接写入。命令行接口、第三方插件和远程状态推送不公开新增键鼠记录。
+- 界面沿用 Quiet Pro，在数据页增加键鼠统计，并新增回顾、成就入口；陪伴模式关闭时隐藏角色、成就与仪式内容，不影响统计、报告和健康提醒。
+
 ### 本地数据读取通道
 
 [后台入口](../apps/patina/src/lib.rs) 持有资料写锁、Tokio 运行时和 SQLite 连接池。[录制器](../crates/activity/src/recording/desktop.rs) 启停采样并按最后成功采样时间封口。托盘只持有录制控制句柄。历史与统计使用 `ActivityQueries`，分类使用 `Classification`。两者可直接接入已经打开的连接池。桌面请求将历史、趋势、今日、近期和图标读取提交到既有 Tokio 工作线程，Windows 消息线程继续处理托盘与窗口事件。当前前台活动和最后采样时间由录制控制句柄提供。[活动查询](../crates/activity/src/recording/queries.rs) · [分类操作](../crates/activity/src/recording/classification.rs)
@@ -283,6 +293,8 @@ Rust 模块、函数与字段使用 snake_case，类型使用 PascalCase。数�
 | 主窗口、Mini、通知、页面状态与窗口输入 | `apps/patina-ui` |
 | 窗口传输、业务操作与协议 | `apps/patina/src/window_process.rs` 管连接和在途请求，`apps/patina/src/requests` 处理桌面设置，`requests.rs` 分派操作，`crates/desktop-protocol` 定义消息 |
 | 采样、活动查询、分类事务与存储操作 | `crates/activity/src/recording` 下按用途提供入口，活动查询与分类共用的领域类型归 `crates/activity-model` |
+| 键鼠统计、报告、成就与陪伴规则 | `crates/activity-model/src/input_usage.rs`、`crates/activity-model/src/companion`，纯规则不依赖平台时钟或数据库 |
+| 键鼠原生采集与提醒调度 | `crates/windows-integration` 提供 Raw Input 与会话事实，常驻宿主 `apps/patina` 负责聚合提交与提醒投递 |
 | SQLite 连接、schema、WAL、数据库位置与迁移 | `crates/storage` |
 | 原生采样和故障隔离 | `crates/windows-integration/src/windows/native_probe` |
 | 调色板、布局和可复用控件 | `crates/quietpro` |
