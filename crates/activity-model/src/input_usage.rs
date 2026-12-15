@@ -63,6 +63,75 @@ pub fn is_modifier(vk: u8) -> bool {
     )
 }
 
+/// One whitelisted shortcut. Only exact modifier combinations match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shortcut {
+    pub modifiers: u8,
+    pub vk: u8,
+    pub name: &'static str,
+}
+
+const fn shortcut(modifiers: u8, vk: u8, name: &'static str) -> Shortcut {
+    Shortcut {
+        modifiers,
+        vk,
+        name,
+    }
+}
+
+const CTRL: u8 = MOD_CTRL;
+const CTRL_SHIFT: u8 = MOD_CTRL | MOD_SHIFT;
+
+/// Stable order of shortcut statistics. Names are persisted in
+/// `shortcut_usage.combo`, so existing entries must not be renamed.
+pub const SHORTCUTS: [Shortcut; 28] = [
+    shortcut(CTRL, b'C', "Ctrl+C"),
+    shortcut(CTRL, b'V', "Ctrl+V"),
+    shortcut(CTRL, b'X', "Ctrl+X"),
+    shortcut(CTRL, b'Z', "Ctrl+Z"),
+    shortcut(CTRL, b'Y', "Ctrl+Y"),
+    shortcut(CTRL, b'S', "Ctrl+S"),
+    shortcut(CTRL, b'A', "Ctrl+A"),
+    shortcut(CTRL, b'F', "Ctrl+F"),
+    shortcut(CTRL, b'T', "Ctrl+T"),
+    shortcut(CTRL, b'W', "Ctrl+W"),
+    shortcut(CTRL, b'N', "Ctrl+N"),
+    shortcut(CTRL, b'P', "Ctrl+P"),
+    shortcut(CTRL, b'R', "Ctrl+R"),
+    shortcut(CTRL, VK_TAB, "Ctrl+Tab"),
+    shortcut(CTRL_SHIFT, b'T', "Ctrl+Shift+T"),
+    shortcut(CTRL_SHIFT, b'Z', "Ctrl+Shift+Z"),
+    shortcut(CTRL_SHIFT, VK_ESCAPE, "Ctrl+Shift+Esc"),
+    shortcut(MOD_ALT, VK_TAB, "Alt+Tab"),
+    shortcut(MOD_ALT, VK_F4, "Alt+F4"),
+    shortcut(MOD_WIN, b'D', "Win+D"),
+    shortcut(MOD_WIN, b'E', "Win+E"),
+    shortcut(MOD_WIN, b'L', "Win+L"),
+    shortcut(MOD_WIN, b'V', "Win+V"),
+    shortcut(MOD_WIN, b'R', "Win+R"),
+    shortcut(MOD_WIN, b'I', "Win+I"),
+    shortcut(MOD_WIN, VK_TAB, "Win+Tab"),
+    shortcut(MOD_WIN | MOD_SHIFT, b'S', "Win+Shift+S"),
+    shortcut(MOD_WIN, VK_OEM_PERIOD, "Win+."),
+];
+
+pub const SHORTCUT_COUNT: usize = SHORTCUTS.len();
+
+/// Index into [`SHORTCUTS`] for a press with the given modifiers, or `None`
+/// when the combinations are not whitelisted.
+pub fn match_shortcut(modifiers: u8, vk: u8) -> Option<usize> {
+    if modifiers == 0 {
+        return None;
+    }
+    SHORTCUTS
+        .iter()
+        .position(|entry| entry.modifiers == modifiers && entry.vk == vk)
+}
+
+pub fn shortcut_name(index: usize) -> Option<&'static str> {
+    SHORTCUTS.get(index).map(|entry| entry.name)
+}
+
 /// 256-bit key-down state used to filter auto-repeat presses.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KeyState {
@@ -145,6 +214,15 @@ impl KeyboardTracker {
         KeyPress::Press { vk }
     }
 
+    /// Shortcut hit for a pressed key, evaluated against currently held
+    /// modifiers. Modifiers themselves never form a shortcut.
+    pub fn shortcut_for(&self, vk: u8) -> Option<usize> {
+        if is_modifier(vk) {
+            return None;
+        }
+        match_shortcut(self.keys.modifiers(), vk)
+    }
+
     pub fn keys(&self) -> &KeyState {
         &self.keys
     }
@@ -195,12 +273,20 @@ pub struct KeyUsageRow {
     pub count: i64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShortcutUsageRow {
+    pub day_key: String,
+    pub combo: &'static str,
+    pub count: i64,
+}
+
 /// Rows completed since the previous flush. Callers accumulate into one
 /// buffer per commit batch and clear it after a successful write.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InputFlush {
     pub usage: Vec<InputUsageRow>,
     pub keys: Vec<KeyUsageRow>,
+    pub shortcuts: Vec<ShortcutUsageRow>,
 }
 
 #[derive(Debug)]
@@ -216,11 +302,18 @@ struct KeyBucket {
     counts: [u32; 256],
 }
 
+#[derive(Debug)]
+struct ShortcutBucket {
+    day_key: String,
+    counts: [u32; SHORTCUT_COUNT],
+}
+
 /// In-memory aggregation for input counts before batch persistence.
 #[derive(Debug, Default)]
 pub struct InputAggregator {
     usage: Option<UsageBucket>,
     key_bucket: Option<KeyBucket>,
+    shortcut_bucket: Option<ShortcutBucket>,
     mm_carry: f64,
 }
 
@@ -258,6 +351,33 @@ impl InputAggregator {
             });
             bucket.counts[usize::from(vk)] += 1;
         }
+    }
+
+    /// Record one whitelisted shortcut press. `day_key` is the logical day the
+    /// press belongs to, computed by the caller's day-boundary rules.
+    pub fn record_shortcut(
+        &mut self,
+        exe_name: Option<&str>,
+        day_key: &str,
+        shortcut: usize,
+        flags: crate::settings::InputCollectionFlags,
+        out: &mut InputFlush,
+    ) {
+        if !flags.shortcuts || exe_name.is_none() || shortcut >= SHORTCUT_COUNT {
+            return;
+        }
+        if self
+            .shortcut_bucket
+            .as_ref()
+            .is_some_and(|bucket| bucket.day_key != day_key)
+        {
+            self.roll_shortcuts(out);
+        }
+        let bucket = self.shortcut_bucket.get_or_insert_with(|| ShortcutBucket {
+            day_key: day_key.to_owned(),
+            counts: [0; SHORTCUT_COUNT],
+        });
+        bucket.counts[shortcut] += 1;
     }
 
     /// Record one mouse button press.
@@ -329,6 +449,7 @@ impl InputAggregator {
     pub fn flush(&mut self, out: &mut InputFlush) {
         self.roll_usage(out);
         self.roll_keys(out);
+        self.roll_shortcuts(out);
     }
 
     fn usage_bucket<'a>(
@@ -371,6 +492,20 @@ impl InputAggregator {
                     out.keys.push(KeyUsageRow {
                         hour_start_ms: bucket.hour_start_ms,
                         virtual_key: vk as u8,
+                        count: i64::from(count),
+                    });
+                }
+            }
+        }
+    }
+
+    fn roll_shortcuts(&mut self, out: &mut InputFlush) {
+        if let Some(bucket) = self.shortcut_bucket.take() {
+            for (index, count) in bucket.counts.into_iter().enumerate() {
+                if count > 0 {
+                    out.shortcuts.push(ShortcutUsageRow {
+                        day_key: bucket.day_key.clone(),
+                        combo: SHORTCUTS[index].name,
                         count: i64::from(count),
                     });
                 }
@@ -904,5 +1039,122 @@ mod tests {
         assert_eq!(out.usage[0].counts.left_clicks, 1);
         assert_eq!(out.usage[0].counts.scroll_ticks, 0);
         assert_eq!(out.usage[0].counts.mouse_distance_mm, 0);
+    }
+
+    #[test]
+    fn shortcuts_require_exact_modifiers_and_unique_names() {
+        assert_eq!(match_shortcut(0, b'C'), None);
+        assert_eq!(
+            match_shortcut(MOD_CTRL, b'C').map(|index| SHORTCUTS[index].name),
+            Some("Ctrl+C")
+        );
+        assert_eq!(match_shortcut(MOD_CTRL | MOD_SHIFT, b'C'), None);
+        assert_eq!(
+            match_shortcut(MOD_CTRL | MOD_SHIFT, VK_ESCAPE).map(|index| SHORTCUTS[index].name),
+            Some("Ctrl+Shift+Esc")
+        );
+        assert_eq!(
+            match_shortcut(MOD_WIN, VK_OEM_PERIOD).map(|index| SHORTCUTS[index].name),
+            Some("Win+.")
+        );
+        assert_eq!(shortcut_name(SHORTCUT_COUNT), None);
+        for (index, entry) in SHORTCUTS.iter().enumerate() {
+            assert!(SHORTCUTS[index + 1..]
+                .iter()
+                .all(|other| other.name != entry.name));
+            assert_ne!(entry.modifiers, 0);
+        }
+    }
+
+    #[test]
+    fn keyboard_tracker_matches_shortcuts_from_held_modifiers() {
+        let mut tracker = KeyboardTracker::default();
+        assert_eq!(
+            tracker.handle_raw(VK_LCONTROL as u16, 0x1D, 0),
+            KeyPress::Press { vk: VK_LCONTROL }
+        );
+        assert_eq!(tracker.shortcut_for(VK_LCONTROL), None);
+        let c_press = tracker.handle_raw(b'C' as u16, 0x2E, 0);
+        assert_eq!(c_press, KeyPress::Press { vk: b'C' });
+        let index = tracker.shortcut_for(b'C').expect("Ctrl+C whitelist entry");
+        assert_eq!(SHORTCUTS[index].name, "Ctrl+C");
+
+        tracker.handle_raw(VK_RSHIFT as u16, 0x36, 0);
+        assert_eq!(tracker.shortcut_for(b'C'), None);
+        assert_eq!(
+            tracker.shortcut_for(VK_ESCAPE).map(|i| SHORTCUTS[i].name),
+            Some("Ctrl+Shift+Esc")
+        );
+
+        // Releasing the only held ctrl leaves Shift alone, which matches no entry.
+        tracker.handle_raw(VK_LCONTROL as u16, 0x1D, RAW_KEY_BREAK);
+        assert_eq!(tracker.shortcut_for(VK_ESCAPE), None);
+        tracker.reset();
+        assert_eq!(tracker.shortcut_for(b'C'), None);
+    }
+
+    #[test]
+    fn shortcut_counts_roll_by_logical_day_and_skip_modifiers() {
+        let mut aggregator = InputAggregator::new();
+        let mut out = InputFlush::default();
+        let flags = InputCollectionFlags {
+            totals: true,
+            keys: true,
+            shortcuts: true,
+        };
+        let ctrl_c = match_shortcut(MOD_CTRL, b'C').unwrap();
+        let ctrl_v = match_shortcut(MOD_CTRL, b'V').unwrap();
+        aggregator.record_shortcut(Some("editor.exe"), "2026-12-15", ctrl_c, flags, &mut out);
+        aggregator.record_shortcut(Some("editor.exe"), "2026-12-15", ctrl_c, flags, &mut out);
+        aggregator.record_shortcut(Some("editor.exe"), "2026-12-15", ctrl_v, flags, &mut out);
+        aggregator.record_shortcut(Some("editor.exe"), "2026-12-16", ctrl_c, flags, &mut out);
+        // Modifier indices are out of range and never stored.
+        aggregator.record_shortcut(
+            Some("editor.exe"),
+            "2026-12-16",
+            SHORTCUT_COUNT,
+            flags,
+            &mut out,
+        );
+        assert_eq!(out.shortcuts.len(), 2);
+        aggregator.flush(&mut out);
+        assert_eq!(
+            out.shortcuts
+                .iter()
+                .map(|row| (row.day_key.as_str(), row.combo, row.count))
+                .collect::<Vec<_>>(),
+            vec![
+                ("2026-12-15", "Ctrl+C", 2),
+                ("2026-12-15", "Ctrl+V", 1),
+                ("2026-12-16", "Ctrl+C", 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn shortcut_collection_requires_separate_consent_and_eligible_foreground() {
+        let mut aggregator = InputAggregator::new();
+        let mut out = InputFlush::default();
+        let ctrl_c = match_shortcut(MOD_CTRL, b'C').unwrap();
+        let totals_only = InputCollectionFlags {
+            totals: true,
+            keys: true,
+            shortcuts: false,
+        };
+        aggregator.record_shortcut(
+            Some("editor.exe"),
+            "2026-12-15",
+            ctrl_c,
+            totals_only,
+            &mut out,
+        );
+        let shortcuts_only = InputCollectionFlags {
+            totals: true,
+            keys: false,
+            shortcuts: true,
+        };
+        aggregator.record_shortcut(None, "2026-12-15", ctrl_c, shortcuts_only, &mut out);
+        aggregator.flush(&mut out);
+        assert!(out.shortcuts.is_empty());
     }
 }
