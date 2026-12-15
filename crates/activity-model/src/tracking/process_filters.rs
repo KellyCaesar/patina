@@ -127,21 +127,31 @@ pub(super) fn is_desktop_shell_window(window: WindowTrackingCandidate<'_>) -> bo
 pub(super) fn is_lifecycle_utility_window(window: WindowTrackingCandidate<'_>) -> bool {
     let filename = crate::classification::canonical_exe(window.exe_name);
     let stem = executable_stem(filename.rsplit(['\\', '/']).next().unwrap_or_default());
-    if executable_tokens(stem).any(is_lifecycle_title_candidate) {
-        return !is_standalone_uninstaller(stem) && has_explicit_lifecycle_title(window.title);
+    // The supplemental rules cannot override the versioned-package check.
+    if is_versioned_build(executable_stem(&filename)) && has_lifecycle_metadata_signal(window.title)
+    {
+        return true;
     }
-    is_versioned_build(executable_stem(&filename)) && has_lifecycle_metadata_signal(window.title)
+    let mut tokens = executable_tokens(stem);
+    let installer_name = tokens.clone().any(is_lifecycle_title_candidate);
+    let downloader_name = tokens.any(|token| token == "stub" || token.ends_with("downloader"));
+    if !(installer_name || downloader_name) || is_standalone_uninstaller(stem) {
+        return false;
+    }
+
+    // A download's name may itself end in e.g. "Installer" or "Setup Wizard".
+    let title = window.title.trim().to_ascii_lowercase();
+    has_lifecycle_dialog_prefix(&title) || (installer_name && has_lifecycle_dialog_label(&title))
 }
 
 fn is_lifecycle_title_candidate(token: &str) -> bool {
-    matches!(token, "downloader" | "bootstrapper" | "websetup" | "stub")
+    token == "bootstrapper"
         || [
             "setup",
             "installer",
             "uninstaller",
             "updater",
             "bootstrapper",
-            "downloader",
         ]
         .iter()
         .any(|suffix| {
@@ -151,44 +161,40 @@ fn is_lifecycle_title_candidate(token: &str) -> bool {
         })
 }
 
-fn has_explicit_lifecycle_title(title: &str) -> bool {
-    let title = title.trim().to_ascii_lowercase();
-    matches!(
-        title.as_str(),
-        "setup" | "installer" | "uninstaller" | "updater"
-    ) || [
-        " setup",
-        " installer",
-        " uninstaller",
-        " updater",
-        "setup wizard",
-        "installation wizard",
-        "uninstall wizard",
-        "update wizard",
-        "安装向导",
-        "安装程序",
-        "卸载程序",
-        "更新程序",
-        " 安装",
-        " 卸载",
-    ]
-    .iter()
-    .any(|suffix| title.ends_with(suffix))
+fn has_lifecycle_dialog_label(title: &str) -> bool {
+    matches!(title, "setup" | "installer" | "uninstaller" | "updater")
         || [
-            "setup - ",
-            "install - ",
-            "uninstall - ",
-            "installing ",
-            "uninstalling ",
-            "updating ",
-            "安装 - ",
-            "卸载 - ",
-            "正在安装",
-            "正在卸载",
-            "正在更新",
+            " setup",
+            " installer",
+            " uninstaller",
+            " updater",
+            "setup wizard",
+            "installation wizard",
+            "uninstall wizard",
+            "update wizard",
+            "安装向导",
+            "安装程序",
+            "卸载程序",
+            "更新程序",
+            " 安装",
+            " 卸载",
         ]
         .iter()
-        .any(|prefix| title.starts_with(prefix))
+        .any(|suffix| title.ends_with(suffix))
+}
+
+fn has_lifecycle_dialog_prefix(title: &str) -> bool {
+    [
+        "setup - ",
+        "install - ",
+        "uninstall - ",
+        "安装 - ",
+        "卸载 - ",
+        "安装程序 - ",
+        "卸载程序 - ",
+    ]
+    .iter()
+    .any(|prefix| title.starts_with(prefix))
 }
 
 fn is_lifecycle_utility_process(lower_name: &str) -> bool {
@@ -397,8 +403,8 @@ mod tests {
                 false,
             ),
             ("Reader-bootstrapper.exe", "Reader Setup Wizard", false),
-            ("Reader-download-stub.exe", "正在安装 Reader", false),
-            ("Reader-downloader.exe", "Reader 安装向导", false),
+            ("Reader-download-stub.exe", "安装程序 - Reader", false),
+            ("Reader-downloader.exe", "安装 - Reader", false),
             ("Reader安装包管理器.exe", "Reader 安装包管理器", true),
             ("Reader安装包-管理器.exe", "Reader 安装包管理器", true),
             ("Reader安装包-portable.exe", "Reader Portable", true),
@@ -406,19 +412,11 @@ mod tests {
             ("Reader-downloader.exe", "Reader Downloads", true),
             (
                 "VideoDownloader-v3.2-win32-x64.exe",
-                "Windows 安装教程",
+                "Video downloads",
                 true,
             ),
-            (
-                "Video-Downloader-v3.2-win32-x64.exe",
-                "Windows 安装教程",
-                true,
-            ),
-            (
-                "Video-Downloader-v3.2-win32-x64.exe",
-                "Installation guide",
-                true,
-            ),
+            ("Video-Downloader.exe", "Windows 安装教程", true),
+            ("Video-Downloader.exe", "Installation guide", true),
             ("Geek-Uninstaller.exe", "Geek Uninstaller", true),
             ("7-ZipPortable.exe", "7-Zip", true),
             ("EpicGamesLauncher.exe", "Epic Games Launcher", true),
@@ -430,6 +428,36 @@ mod tests {
                 trackable,
                 "{exe} / {title}"
             );
+        }
+    }
+
+    #[test]
+    fn installer_title_detection_keeps_existing_versioned_setup_coverage() {
+        let window = WindowTrackingCandidate::from_window_fields(
+            "Reader-bootstrapper-v1.2.3-x64.exe",
+            "Installation",
+            "Window",
+            false,
+        );
+        assert!(!is_trackable_window(Some(window)));
+    }
+
+    #[test]
+    fn installer_title_detection_preserves_ordinary_downloader_activity() {
+        for title in [
+            "Updating download queue",
+            "正在更新下载列表",
+            "Installing browser extension",
+            "Windows Setup Wizard",
+            "Chrome Installer",
+        ] {
+            let window = WindowTrackingCandidate::from_window_fields(
+                "VideoDownloader.exe",
+                title,
+                "Window",
+                false,
+            );
+            assert!(is_trackable_window(Some(window)), "{title}");
         }
     }
 

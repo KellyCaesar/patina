@@ -616,9 +616,16 @@ mod tests {
         assert!(transition::is_trackable_window(Some(&app)));
     }
 
-    #[test]
-    fn download_installer_does_not_create_a_foreground_session() {
-        let browser = make_window(&[("exe_name", "Chrome.exe"), ("title", "抖音下载")]);
+    #[tokio::test]
+    async fn installer_windows_do_not_create_sessions_when_titles_are_disabled() {
+        let pool = setup_test_db().await;
+        let data = data_store(&pool);
+        let browser = make_window(&[
+            ("exe_name", "chrome.exe"),
+            ("title", "抖音下载"),
+            ("process_path", ""),
+            ("process_id", "0"),
+        ]);
         let installer = make_window(&[
             (
                 "exe_name",
@@ -626,18 +633,56 @@ mod tests {
             ),
             ("title", "【抖音】记录美好生活"),
         ]);
+        let setup = make_window(&[("exe_name", "ReaderSetup.exe"), ("title", "Setup - Reader")]);
         let douyin = make_window(&[
             ("exe_name", "douyin.exe"),
             ("title", "【抖音】记录美好生活"),
+            ("process_path", ""),
+            ("process_id", "0"),
         ]);
 
-        let enter_installer = transition::plan_window_transition(Some(&browser), &installer, 1_000);
-        assert!(enter_installer.should_end_previous);
-        assert!(!enter_installer.should_start_next);
+        let mut previous = None;
+        for (window, now, expected_active) in [
+            (&browser, 1_000, Some("chrome.exe")),
+            (&installer, 2_000, None),
+            (&setup, 3_000, None),
+            (&douyin, 4_000, Some("douyin.exe")),
+        ] {
+            transition::apply_window_transition_with_title_policy(
+                &data,
+                previous,
+                window,
+                now,
+                now,
+                false,
+                active_session::start_session_for_transition,
+            )
+            .await
+            .unwrap();
+            let active = data.load_active_session().await.unwrap();
+            assert_eq!(
+                active.as_ref().map(|session| session.exe_name.as_str()),
+                expected_active,
+                "foreground window: {}",
+                window.exe_name,
+            );
+            previous = Some(window);
+        }
 
-        let enter_app = transition::plan_window_transition(Some(&installer), &douyin, 2_000);
-        assert!(!enter_app.should_end_previous);
-        assert!(enter_app.should_start_next);
+        let rows: Vec<(String, i64, Option<i64>, String)> = sqlx::query_as(
+            "SELECT exe_name, start_time, end_time, COALESCE(window_title, '')
+             FROM sessions ORDER BY start_time",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            [
+                ("chrome.exe".into(), 1_000, Some(2_000), String::new()),
+                ("douyin.exe".into(), 4_000, None, String::new()),
+            ]
+        );
     }
 
     #[test]
