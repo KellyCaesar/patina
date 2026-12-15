@@ -514,6 +514,130 @@ impl InputAggregator {
     }
 }
 
+/// Stateful input session that ties raw device events to aggregate rows.
+///
+/// Platform code feeds raw codes exactly as Windows reports them and supplies
+/// the eligible foreground executable, logical day key and effective flags.
+/// When tracing pauses, locks or the foreground becomes ineligible, call
+/// [`InputSession::flush`] then [`InputSession::reset`]; no count is assigned
+/// to the ineligible interval.
+#[derive(Debug, Default)]
+pub struct InputSession {
+    keyboard: KeyboardTracker,
+    wheel: WheelAccumulator,
+    pointer: PointerMotion,
+    aggregator: InputAggregator,
+}
+
+impl InputSession {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn handle_key_raw(
+        &mut self,
+        now_ms: i64,
+        exe_name: Option<&str>,
+        day_key: &str,
+        flags: crate::settings::InputCollectionFlags,
+        vkey: u16,
+        make_code: u16,
+        raw_flags: u16,
+        out: &mut InputFlush,
+    ) {
+        let KeyPress::Press { vk } = self.keyboard.handle_raw(vkey, make_code, raw_flags) else {
+            return;
+        };
+        let shortcut = self.keyboard.shortcut_for(vk);
+        self.aggregator.record_key(now_ms, exe_name, vk, flags, out);
+        if let Some(index) = shortcut {
+            self.aggregator
+                .record_shortcut(exe_name, day_key, index, flags, out);
+        }
+    }
+
+    pub fn handle_button(
+        &mut self,
+        now_ms: i64,
+        exe_name: Option<&str>,
+        button: MouseButton,
+        flags: crate::settings::InputCollectionFlags,
+        out: &mut InputFlush,
+    ) {
+        self.aggregator
+            .record_click(now_ms, exe_name, button, flags, out);
+    }
+
+    /// `delta` is the signed raw wheel delta; magnitude is counted in notches.
+    pub fn handle_wheel(
+        &mut self,
+        now_ms: i64,
+        exe_name: Option<&str>,
+        delta: i32,
+        flags: crate::settings::InputCollectionFlags,
+        out: &mut InputFlush,
+    ) {
+        let ticks = self.wheel.push(delta);
+        if ticks > 0 {
+            self.aggregator
+                .record_scroll(now_ms, exe_name, ticks, flags, out);
+        }
+    }
+
+    /// Feed a cursor sample with the effective DPI of the monitor under it.
+    pub fn handle_pointer(
+        &mut self,
+        now_ms: i64,
+        exe_name: Option<&str>,
+        x: i32,
+        y: i32,
+        dpi: f64,
+        flags: crate::settings::InputCollectionFlags,
+        out: &mut InputFlush,
+    ) {
+        let millimetres = self.pointer.observe(x, y, dpi);
+        if millimetres > 0 {
+            self.aggregator.record_pointer_distance(
+                now_ms,
+                exe_name,
+                millimetres as f64,
+                flags,
+                out,
+            );
+        }
+    }
+
+    pub fn flush(&mut self, out: &mut InputFlush) {
+        self.aggregator.flush(out);
+    }
+
+    /// Forget held keys, partial wheel notches and the cursor reference point.
+    pub fn reset(&mut self) {
+        self.keyboard.reset();
+        self.wheel.reset();
+        self.pointer.reset();
+    }
+
+    pub fn keyboard(&self) -> &KeyboardTracker {
+        &self.keyboard
+    }
+}
+
+/// Effective collection switches after session state is applied.
+pub fn effective_flags(
+    settings: &crate::settings::ExtensionSettings,
+    paused: bool,
+    locked: bool,
+    suspended: bool,
+) -> crate::settings::InputCollectionFlags {
+    if paused || locked || suspended {
+        crate::settings::InputCollectionFlags::NONE
+    } else {
+        settings.effective_input()
+    }
+}
+
 pub fn minute_floor(now_ms: i64) -> i64 {
     now_ms.div_euclid(60_000) * 60_000
 }
@@ -1156,5 +1280,155 @@ mod tests {
         aggregator.record_shortcut(None, "2026-12-15", ctrl_c, shortcuts_only, &mut out);
         aggregator.flush(&mut out);
         assert!(out.shortcuts.is_empty());
+    }
+
+    #[test]
+    fn session_counts_real_key_sequence_and_rejects_repeats() {
+        let base = 1_800_000_000_000i64;
+        let flags = InputCollectionFlags {
+            totals: true,
+            keys: true,
+            shortcuts: true,
+        };
+        let mut session = InputSession::new();
+        let mut out = InputFlush::default();
+        let press_ctrl = |s: &mut InputSession, out: &mut InputFlush| {
+            s.handle_key_raw(
+                base + 10,
+                Some("editor.exe"),
+                "2026-12-15",
+                flags,
+                0xA2,
+                0x1D,
+                0,
+                out,
+            );
+        };
+        let press_c = |s: &mut InputSession, out: &mut InputFlush| {
+            s.handle_key_raw(
+                base + 20,
+                Some("editor.exe"),
+                "2026-12-15",
+                flags,
+                b'C' as u16,
+                0x2E,
+                0,
+                out,
+            );
+        };
+        press_ctrl(&mut session, &mut out);
+        press_c(&mut session, &mut out);
+        // Auto-repeat while C stays down is filtered.
+        press_c(&mut session, &mut out);
+        session.handle_key_raw(
+            base + 30,
+            Some("editor.exe"),
+            "2026-12-15",
+            flags,
+            b'C' as u16,
+            0x2E,
+            RAW_KEY_BREAK,
+            &mut out,
+        );
+        press_c(&mut session, &mut out);
+        session.flush(&mut out);
+
+        let keys: i64 = out.keys.iter().map(|row| row.count).sum();
+        assert_eq!(keys, 3); // Ctrl, C, C (the repeat and release are not counted)
+        assert_eq!(out.usage[0].counts.keys, 3);
+        let ctrl_c: i64 = out
+            .shortcuts
+            .iter()
+            .filter(|row| row.combo == "Ctrl+C")
+            .map(|row| row.count)
+            .sum();
+        assert_eq!(ctrl_c, 2);
+    }
+
+    #[test]
+    fn session_handles_mouse_wheel_and_pointer_samples() {
+        let base = 1_800_000_000_000i64;
+        let mut session = InputSession::new();
+        let mut out = InputFlush::default();
+        session.handle_button(
+            base,
+            Some("editor.exe"),
+            MouseButton::Right,
+            TOTALS_ONLY,
+            &mut out,
+        );
+        session.handle_wheel(base + 1, Some("editor.exe"), 60, TOTALS_ONLY, &mut out);
+        session.handle_wheel(base + 2, Some("editor.exe"), 60, TOTALS_ONLY, &mut out);
+        session.handle_pointer(
+            base + 3,
+            Some("editor.exe"),
+            0,
+            0,
+            96.0,
+            TOTALS_ONLY,
+            &mut out,
+        );
+        session.handle_pointer(
+            base + 4,
+            Some("editor.exe"),
+            96,
+            0,
+            96.0,
+            TOTALS_ONLY,
+            &mut out,
+        );
+        session.flush(&mut out);
+        assert_eq!(out.usage.len(), 1);
+        let counts = out.usage[0].counts;
+        assert_eq!(counts.right_clicks, 1);
+        assert_eq!(counts.scroll_ticks, 1);
+        assert_eq!(counts.mouse_distance_mm, 25);
+
+        // Reset drops held keys and pointer reference without losing flushed counts.
+        session.reset();
+        session.handle_pointer(
+            base + 5,
+            Some("editor.exe"),
+            192,
+            0,
+            96.0,
+            TOTALS_ONLY,
+            &mut out,
+        );
+        session.flush(&mut out);
+        assert_eq!(out.usage.len(), 1);
+    }
+
+    #[test]
+    fn effective_flags_stop_collection_for_pause_lock_and_suspend() {
+        use crate::settings::ExtensionSettings;
+        let settings = ExtensionSettings {
+            input_tracking: true,
+            input_key_details: true,
+            input_shortcuts: true,
+            companion_mode: false,
+        };
+        assert_eq!(
+            effective_flags(&settings, false, false, false),
+            InputCollectionFlags {
+                totals: true,
+                keys: true,
+                shortcuts: true,
+            }
+        );
+        for (paused, locked, suspended) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            assert_eq!(
+                effective_flags(&settings, paused, locked, suspended),
+                InputCollectionFlags::NONE
+            );
+        }
+        assert_eq!(
+            effective_flags(&ExtensionSettings::default(), false, false, false),
+            InputCollectionFlags::NONE
+        );
     }
 }
