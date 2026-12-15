@@ -10,6 +10,7 @@ pub mod export_schedule;
 pub mod focus_history;
 pub mod free_focus;
 pub mod icon_color;
+pub mod input_usage;
 mod lifecycle_detection;
 pub mod reminder_schedule;
 mod schedule_calendar;

@@ -1,0 +1,598 @@
+//! Pure keyboard input statistics rules.
+//!
+//! Privacy boundary: this module only knows key codes, counts and integers.
+//! It never receives text, input order or clipboard content. Platform code
+//! passes raw key events in; storage receives aggregate rows out.
+
+/// Windows Raw Input keyboard flag: the key was released.
+pub const RAW_KEY_BREAK: u16 = 1;
+/// Windows Raw Input keyboard flag: the key carries the extended `E0` prefix.
+pub const RAW_KEY_E0: u16 = 2;
+/// Windows Raw Input keyboard flag: the key carries the `E1` prefix.
+pub const RAW_KEY_E1: u16 = 4;
+
+const VK_BACK: u8 = 0x08;
+const VK_TAB: u8 = 0x09;
+const VK_RETURN: u8 = 0x0D;
+const VK_SHIFT: u16 = 0x10;
+const VK_CONTROL: u16 = 0x11;
+const VK_MENU: u16 = 0x12;
+const VK_ESCAPE: u8 = 0x1B;
+const VK_LWIN: u8 = 0x5B;
+const VK_RWIN: u8 = 0x5C;
+const VK_F4: u8 = 0x73;
+const VK_LSHIFT: u8 = 0xA0;
+const VK_RSHIFT: u8 = 0xA1;
+const VK_LCONTROL: u8 = 0xA2;
+const VK_RCONTROL: u8 = 0xA3;
+const VK_LMENU: u8 = 0xA4;
+const VK_RMENU: u8 = 0xA5;
+const VK_OEM_PERIOD: u8 = 0xBE;
+const SCAN_RSHIFT: u16 = 0x36;
+
+pub const MOD_CTRL: u8 = 1;
+pub const MOD_SHIFT: u8 = 2;
+pub const MOD_ALT: u8 = 4;
+pub const MOD_WIN: u8 = 8;
+
+/// Normalize a Raw Input virtual key so left/right modifiers stay distinct
+/// and NumLock-induced fake Shift events are dropped.
+pub fn normalize_virtual_key(vkey: u16, make_code: u16, flags: u16) -> Option<u8> {
+    if vkey == 0 || vkey >= 0xFF {
+        return None;
+    }
+    let e0 = flags & RAW_KEY_E0 != 0;
+    let e1 = flags & RAW_KEY_E1 != 0;
+    Some(match vkey {
+        VK_SHIFT if e0 => return None,
+        VK_SHIFT if make_code == SCAN_RSHIFT => VK_RSHIFT,
+        VK_SHIFT => VK_LSHIFT,
+        VK_CONTROL if e1 => return None,
+        VK_CONTROL if e0 => VK_RCONTROL,
+        VK_CONTROL => VK_LCONTROL,
+        VK_MENU if e0 => VK_RMENU,
+        VK_MENU => VK_LMENU,
+        v => v as u8,
+    })
+}
+
+pub fn is_modifier(vk: u8) -> bool {
+    matches!(
+        vk,
+        VK_LSHIFT | VK_RSHIFT | VK_LCONTROL | VK_RCONTROL | VK_LMENU | VK_RMENU | VK_LWIN | VK_RWIN
+    )
+}
+
+/// 256-bit key-down state used to filter auto-repeat presses.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeyState {
+    down: [u64; 4],
+}
+
+impl KeyState {
+    /// Records a press. Returns `true` only for a down transition, so holding
+    /// a key never counts repeated key-down events.
+    pub fn press(&mut self, vk: u8) -> bool {
+        let (word, bit) = (usize::from(vk) / 64, 1u64 << (vk % 64));
+        let first = self.down[word] & bit == 0;
+        self.down[word] |= bit;
+        first
+    }
+
+    pub fn release(&mut self, vk: u8) {
+        self.down[usize::from(vk) / 64] &= !(1u64 << (vk % 64));
+    }
+
+    pub fn is_down(&self, vk: u8) -> bool {
+        self.down[usize::from(vk) / 64] & (1u64 << (vk % 64)) != 0
+    }
+
+    pub fn any_down(&self) -> bool {
+        self.down.iter().any(|word| *word != 0)
+    }
+
+    pub fn modifiers(&self) -> u8 {
+        let mut modifiers = 0;
+        if self.is_down(VK_LCONTROL) || self.is_down(VK_RCONTROL) {
+            modifiers |= MOD_CTRL;
+        }
+        if self.is_down(VK_LSHIFT) || self.is_down(VK_RSHIFT) {
+            modifiers |= MOD_SHIFT;
+        }
+        if self.is_down(VK_LMENU) || self.is_down(VK_RMENU) {
+            modifiers |= MOD_ALT;
+        }
+        if self.is_down(VK_LWIN) || self.is_down(VK_RWIN) {
+            modifiers |= MOD_WIN;
+        }
+        modifiers
+    }
+
+    /// Clears every held key, for example when tracking pauses, locks or sleeps
+    /// so a stale modifier cannot leak into the next press.
+    pub fn clear(&mut self) {
+        self.down = [0; 4];
+    }
+}
+
+/// Outcome of one raw keyboard event after repeat filtering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyPress {
+    /// Release, invalid code or an auto-repeat press. Nothing to count.
+    Ignored,
+    /// A new key-down transition.
+    Press { vk: u8 },
+}
+
+/// Keyboard state machine shared by platform sampling and tests.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeyboardTracker {
+    keys: KeyState,
+}
+
+impl KeyboardTracker {
+    pub fn handle_raw(&mut self, vkey: u16, make_code: u16, flags: u16) -> KeyPress {
+        let Some(vk) = normalize_virtual_key(vkey, make_code, flags) else {
+            return KeyPress::Ignored;
+        };
+        if flags & RAW_KEY_BREAK != 0 {
+            self.keys.release(vk);
+            return KeyPress::Ignored;
+        }
+        if !self.keys.press(vk) {
+            return KeyPress::Ignored;
+        }
+        KeyPress::Press { vk }
+    }
+
+    pub fn keys(&self) -> &KeyState {
+        &self.keys
+    }
+
+    pub fn release(&mut self, vk: u8) {
+        self.keys.release(vk);
+    }
+
+    /// Forget every held key without emitting counts.
+    pub fn reset(&mut self) {
+        self.keys.clear();
+    }
+}
+
+/// Keyboard and mouse totals for one minute and application.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputCounts {
+    pub keys: i64,
+    pub left_clicks: i64,
+    pub right_clicks: i64,
+    pub middle_clicks: i64,
+    pub scroll_ticks: i64,
+    pub mouse_distance_mm: i64,
+}
+
+impl InputCounts {
+    pub fn is_zero(&self) -> bool {
+        self.keys == 0
+            && self.left_clicks == 0
+            && self.right_clicks == 0
+            && self.middle_clicks == 0
+            && self.scroll_ticks == 0
+            && self.mouse_distance_mm == 0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InputUsageRow {
+    pub minute_start_ms: i64,
+    pub exe_name: String,
+    pub counts: InputCounts,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyUsageRow {
+    pub hour_start_ms: i64,
+    pub virtual_key: u8,
+    pub count: i64,
+}
+
+/// Rows completed since the previous flush. Callers accumulate into one
+/// buffer per commit batch and clear it after a successful write.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InputFlush {
+    pub usage: Vec<InputUsageRow>,
+    pub keys: Vec<KeyUsageRow>,
+}
+
+#[derive(Debug)]
+struct UsageBucket {
+    minute_start_ms: i64,
+    exe_name: String,
+    counts: InputCounts,
+}
+
+#[derive(Debug)]
+struct KeyBucket {
+    hour_start_ms: i64,
+    counts: [u32; 256],
+}
+
+/// In-memory aggregation for input counts before batch persistence.
+#[derive(Debug, Default)]
+pub struct InputAggregator {
+    usage: Option<UsageBucket>,
+    key_bucket: Option<KeyBucket>,
+}
+
+impl InputAggregator {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record one counted key press. `exe_name` is `None` whenever tracing,
+    /// exclusion, anonymity or lock state makes the foreground ineligible.
+    pub fn record_key(
+        &mut self,
+        now_ms: i64,
+        exe_name: Option<&str>,
+        vk: u8,
+        flags: crate::settings::InputCollectionFlags,
+        out: &mut InputFlush,
+    ) {
+        let Some(exe_name) = exe_name.filter(|_| flags.totals) else {
+            return;
+        };
+        self.usage_bucket(now_ms, exe_name, out).counts.keys += 1;
+        if flags.keys {
+            let hour = hour_floor(now_ms);
+            if self
+                .key_bucket
+                .as_ref()
+                .is_some_and(|bucket| bucket.hour_start_ms != hour)
+            {
+                self.roll_keys(out);
+            }
+            let bucket = self.key_bucket.get_or_insert_with(|| KeyBucket {
+                hour_start_ms: hour,
+                counts: [0; 256],
+            });
+            bucket.counts[usize::from(vk)] += 1;
+        }
+    }
+
+    /// Emit every open bucket. Called on periodic commits, pause, lock, exit
+    /// and before privacy switches or exclusions change.
+    pub fn flush(&mut self, out: &mut InputFlush) {
+        self.roll_usage(out);
+        self.roll_keys(out);
+    }
+
+    fn usage_bucket<'a>(
+        &'a mut self,
+        now_ms: i64,
+        exe_name: &str,
+        out: &mut InputFlush,
+    ) -> &'a mut UsageBucket {
+        let minute = minute_floor(now_ms);
+        if !self
+            .usage
+            .as_ref()
+            .is_some_and(|bucket| bucket.minute_start_ms == minute && bucket.exe_name == exe_name)
+        {
+            self.roll_usage(out);
+        }
+        self.usage.get_or_insert_with(|| UsageBucket {
+            minute_start_ms: minute,
+            exe_name: exe_name.to_owned(),
+            counts: InputCounts::default(),
+        })
+    }
+
+    fn roll_usage(&mut self, out: &mut InputFlush) {
+        if let Some(bucket) = self.usage.take() {
+            if !bucket.counts.is_zero() {
+                out.usage.push(InputUsageRow {
+                    minute_start_ms: bucket.minute_start_ms,
+                    exe_name: bucket.exe_name,
+                    counts: bucket.counts,
+                });
+            }
+        }
+    }
+
+    fn roll_keys(&mut self, out: &mut InputFlush) {
+        if let Some(bucket) = self.key_bucket.take() {
+            for (vk, count) in bucket.counts.into_iter().enumerate() {
+                if count > 0 {
+                    out.keys.push(KeyUsageRow {
+                        hour_start_ms: bucket.hour_start_ms,
+                        virtual_key: vk as u8,
+                        count: i64::from(count),
+                    });
+                }
+            }
+        }
+    }
+}
+
+pub fn minute_floor(now_ms: i64) -> i64 {
+    now_ms.div_euclid(60_000) * 60_000
+}
+
+pub fn hour_floor(now_ms: i64) -> i64 {
+    now_ms.div_euclid(3_600_000) * 3_600_000
+}
+
+/// Display label for a virtual key, used by reports and keyboard heatmaps.
+/// Returns `None` for keys without a stable printable name.
+pub fn virtual_key_name(vk: u8) -> Option<&'static str> {
+    const LETTERS: [&str; 26] = [
+        "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R",
+        "S", "T", "U", "V", "W", "X", "Y", "Z",
+    ];
+    const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    const FUNCTION_KEYS: [&str; 12] = [
+        "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+    ];
+    Some(match vk {
+        0x41..=0x5A => LETTERS[usize::from(vk - 0x41)],
+        0x30..=0x39 => DIGITS[usize::from(vk - 0x30)],
+        0x60..=0x69 => DIGITS[usize::from(vk - 0x60)],
+        0x70..=0x7B => FUNCTION_KEYS[usize::from(vk - 0x70)],
+        VK_BACK => "Backspace",
+        VK_TAB => "Tab",
+        VK_RETURN => "Enter",
+        0x10 | VK_LSHIFT | VK_RSHIFT => "Shift",
+        0x11 | VK_LCONTROL | VK_RCONTROL => "Ctrl",
+        0x12 | VK_LMENU | VK_RMENU => "Alt",
+        0x14 => "Caps Lock",
+        VK_ESCAPE => "Esc",
+        0x20 => "Space",
+        0x21 => "Page Up",
+        0x22 => "Page Down",
+        0x23 => "End",
+        0x24 => "Home",
+        0x25 => "Left",
+        0x26 => "Up",
+        0x27 => "Right",
+        0x28 => "Down",
+        0x2C => "Print Screen",
+        0x2D => "Insert",
+        0x2E => "Delete",
+        VK_OEM_PERIOD => ".",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::InputCollectionFlags;
+
+    const TOTALS_ONLY: InputCollectionFlags = InputCollectionFlags {
+        totals: true,
+        keys: false,
+        shortcuts: false,
+    };
+    const TOTALS_AND_KEYS: InputCollectionFlags = InputCollectionFlags {
+        totals: true,
+        keys: true,
+        shortcuts: false,
+    };
+
+    #[test]
+    fn auto_repeat_is_not_a_new_press() {
+        let mut tracker = KeyboardTracker::default();
+        assert_eq!(
+            tracker.handle_raw(0x41, 0x1E, 0),
+            KeyPress::Press { vk: 0x41 }
+        );
+        assert_eq!(tracker.handle_raw(0x41, 0x1E, 0), KeyPress::Ignored);
+        assert_eq!(tracker.handle_raw(0x41, 0x1E, 0), KeyPress::Ignored);
+        tracker.handle_raw(0x41, 0x1E, RAW_KEY_BREAK);
+        assert_eq!(
+            tracker.handle_raw(0x41, 0x1E, 0),
+            KeyPress::Press { vk: 0x41 }
+        );
+        assert!(tracker.keys().is_down(0x41));
+        tracker.reset();
+        assert!(!tracker.keys().any_down());
+    }
+
+    #[test]
+    fn left_and_right_modifiers_normalize_and_invalid_events_are_dropped() {
+        assert_eq!(normalize_virtual_key(0x10, 0x2A, 0), Some(VK_LSHIFT));
+        assert_eq!(normalize_virtual_key(0x10, 0x36, 0), Some(VK_RSHIFT));
+        assert_eq!(normalize_virtual_key(0x10, 0x2A, RAW_KEY_E0), None);
+        assert_eq!(normalize_virtual_key(0x11, 0x1D, 0), Some(VK_LCONTROL));
+        assert_eq!(
+            normalize_virtual_key(0x11, 0x1D, RAW_KEY_E0),
+            Some(VK_RCONTROL)
+        );
+        assert_eq!(normalize_virtual_key(0x11, 0x1D, RAW_KEY_E1), None);
+        assert_eq!(
+            normalize_virtual_key(0x12, 0x38, RAW_KEY_E0),
+            Some(VK_RMENU)
+        );
+        assert_eq!(normalize_virtual_key(0x41, 0x1E, 0), Some(0x41));
+        assert_eq!(normalize_virtual_key(0, 0, 0), None);
+        assert_eq!(normalize_virtual_key(0xFF, 0, 0), None);
+        assert_eq!(
+            KeyboardTracker::default().handle_raw(0, 0, 0),
+            KeyPress::Ignored
+        );
+        assert!(is_modifier(VK_LWIN) && is_modifier(VK_RCONTROL));
+        assert!(!is_modifier(0x41));
+    }
+
+    #[test]
+    fn modifiers_reflect_held_state_and_reset_clears_them() {
+        let mut tracker = KeyboardTracker::default();
+        tracker.handle_raw(0xA2, 0x1D, 0);
+        tracker.handle_raw(0xA2, 0x1D, 0);
+        tracker.handle_raw(0xA0, 0x2A, 0);
+        assert_eq!(tracker.keys().modifiers(), MOD_CTRL | MOD_SHIFT);
+        tracker.handle_raw(0xA2, 0x1D, RAW_KEY_BREAK);
+        assert_eq!(tracker.keys().modifiers(), MOD_SHIFT);
+        tracker.reset();
+        assert_eq!(tracker.keys().modifiers(), 0);
+    }
+
+    #[test]
+    fn aggregator_splits_minute_and_application_buckets_and_keeps_hourly_keys() {
+        let base = 1_800_000_000_000i64; // whole minute
+        let mut aggregator = InputAggregator::new();
+        let mut out = InputFlush::default();
+        aggregator.record_key(
+            base + 1_000,
+            Some("editor.exe"),
+            b'A',
+            TOTALS_AND_KEYS,
+            &mut out,
+        );
+        aggregator.record_key(
+            base + 5_000,
+            Some("editor.exe"),
+            b'A',
+            TOTALS_AND_KEYS,
+            &mut out,
+        );
+        aggregator.record_key(
+            base + 9_000,
+            Some("browser.exe"),
+            b'B',
+            TOTALS_AND_KEYS,
+            &mut out,
+        );
+        aggregator.record_key(
+            base + 61_000,
+            Some("browser.exe"),
+            b'B',
+            TOTALS_AND_KEYS,
+            &mut out,
+        );
+        assert_eq!(out.usage.len(), 2);
+        aggregator.flush(&mut out);
+
+        let editor: i64 = out
+            .usage
+            .iter()
+            .filter(|row| row.exe_name == "editor.exe")
+            .map(|row| row.counts.keys)
+            .sum();
+        let browser: i64 = out
+            .usage
+            .iter()
+            .filter(|row| row.exe_name == "browser.exe")
+            .map(|row| row.counts.keys)
+            .sum();
+        assert_eq!(editor, 2);
+        assert_eq!(browser, 2);
+        assert_eq!(
+            out.usage
+                .iter()
+                .find(|row| row.exe_name == "editor.exe")
+                .unwrap()
+                .minute_start_ms,
+            base
+        );
+        let next_minute_browser = out
+            .usage
+            .iter()
+            .find(|row| row.exe_name == "browser.exe" && row.minute_start_ms == base + 60_000)
+            .expect("browser bucket in the next minute");
+        assert_eq!(next_minute_browser.counts.keys, 1);
+
+        let key_a: i64 = out
+            .keys
+            .iter()
+            .filter(|row| row.virtual_key == b'A')
+            .map(|row| row.count)
+            .sum();
+        let key_b: i64 = out
+            .keys
+            .iter()
+            .filter(|row| row.virtual_key == b'B')
+            .map(|row| row.count)
+            .sum();
+        assert_eq!((key_a, key_b), (2, 2));
+        assert!(out
+            .keys
+            .iter()
+            .all(|row| row.hour_start_ms == hour_floor(base)));
+    }
+
+    #[test]
+    fn hourly_keys_roll_over_and_only_emit_non_zero_keys() {
+        let hour = hour_floor(1_800_000_000_000i64);
+        let mut aggregator = InputAggregator::new();
+        let mut out = InputFlush::default();
+        aggregator.record_key(
+            hour + 10_000,
+            Some("editor.exe"),
+            b'X',
+            TOTALS_AND_KEYS,
+            &mut out,
+        );
+        aggregator.record_key(
+            hour + 3_600_000 + 1_000,
+            Some("editor.exe"),
+            b'X',
+            TOTALS_AND_KEYS,
+            &mut out,
+        );
+        assert_eq!(out.keys.len(), 1);
+        assert_eq!(out.keys[0].hour_start_ms, hour);
+        assert_eq!(out.keys[0].virtual_key, b'X');
+        aggregator.flush(&mut out);
+        assert_eq!(
+            out.keys
+                .iter()
+                .map(|row| (row.hour_start_ms, row.count))
+                .collect::<Vec<_>>(),
+            vec![(hour, 1), (hour + 3_600_000, 1)]
+        );
+    }
+
+    #[test]
+    fn privacy_flags_and_ineligible_foreground_suppress_collection() {
+        let base = 1_800_000_000_000i64;
+        let mut aggregator = InputAggregator::new();
+        let mut out = InputFlush::default();
+        aggregator.record_key(base, None, b'A', TOTALS_AND_KEYS, &mut out);
+        aggregator.record_key(
+            base,
+            Some("editor.exe"),
+            b'A',
+            InputCollectionFlags::NONE,
+            &mut out,
+        );
+        aggregator.record_key(base, Some("editor.exe"), b'A', TOTALS_ONLY, &mut out);
+        aggregator.flush(&mut out);
+        assert_eq!(out.usage.len(), 1);
+        assert_eq!(out.usage[0].counts.keys, 1);
+        assert!(out.keys.is_empty());
+    }
+
+    #[test]
+    fn flush_twice_does_not_duplicate_rows() {
+        let base = 1_800_000_000_000i64;
+        let mut aggregator = InputAggregator::new();
+        let mut out = InputFlush::default();
+        aggregator.record_key(base, Some("editor.exe"), b'Q', TOTALS_AND_KEYS, &mut out);
+        aggregator.flush(&mut out);
+        let first = out.clone();
+        aggregator.flush(&mut out);
+        assert_eq!(out, first);
+        assert_eq!(first.usage.len(), 1);
+        assert_eq!(first.keys.len(), 1);
+    }
+
+    #[test]
+    fn virtual_key_names_cover_common_keys() {
+        assert_eq!(virtual_key_name(b'A'), Some("A"));
+        assert_eq!(virtual_key_name(b'7'), Some("7"));
+        assert_eq!(virtual_key_name(0x7B), Some("F12"));
+        assert_eq!(virtual_key_name(VK_TAB), Some("Tab"));
+        assert_eq!(virtual_key_name(0xFE), None);
+    }
+}
