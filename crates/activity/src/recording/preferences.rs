@@ -22,7 +22,8 @@ async fn load_preferences_in_tx(
          'timeline_merge_gap_secs','idle_timeout_secs','min_session_secs','refresh_interval_secs',
          'tracking_paused','title_recording_enabled','language','theme_mode','window_scale','color_scheme_light','color_scheme_dark',
          'show_tray_icon','close_behavior','launch_at_login','start_minimized','web_activity_enabled','web_activity_port','web_activity_token',
-         'remote_status_bridge_enabled','remote_status_bridge_url','remote_status_bridge_token','remote_status_bridge_machine_id')",
+         'remote_status_bridge_enabled','remote_status_bridge_url','remote_status_bridge_token','remote_status_bridge_machine_id',
+         'input_tracking_enabled','input_key_details_enabled','input_shortcuts_enabled','companion_mode_enabled')",
     )
     .fetch_all(&mut **tx)
     .await
@@ -86,6 +87,12 @@ async fn load_preferences_in_tx(
         titles: values
             .get("title_recording_enabled")
             .is_none_or(|s| crate::domain::settings::parse_boolean_setting(s, true)),
+        extensions: crate::ExtensionSettings::from_storage_values(
+            value(crate::domain::settings::INPUT_TRACKING_ENABLED_KEY),
+            value(crate::domain::settings::INPUT_KEY_DETAILS_ENABLED_KEY),
+            value(crate::domain::settings::INPUT_SHORTCUTS_ENABLED_KEY),
+            value(crate::domain::settings::COMPANION_MODE_ENABLED_KEY),
+        ),
     })
 }
 pub(super) async fn save_preferences(
@@ -125,6 +132,22 @@ pub(super) async fn save_preferences(
             (
                 "start_minimized",
                 i64::from(preferences.desktop.start_minimized),
+            ),
+            (
+                crate::domain::settings::INPUT_TRACKING_ENABLED_KEY,
+                i64::from(preferences.extensions.input_tracking),
+            ),
+            (
+                crate::domain::settings::INPUT_KEY_DETAILS_ENABLED_KEY,
+                i64::from(preferences.extensions.input_key_details),
+            ),
+            (
+                crate::domain::settings::INPUT_SHORTCUTS_ENABLED_KEY,
+                i64::from(preferences.extensions.input_shortcuts),
+            ),
+            (
+                crate::domain::settings::COMPANION_MODE_ENABLED_KEY,
+                i64::from(preferences.extensions.companion_mode),
             ),
         ]
     };

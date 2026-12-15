@@ -8,6 +8,8 @@ mod classification_linked_history;
 mod classification_web;
 #[path = "../../test-support/recording.rs"]
 mod fixture;
+#[path = "contracts/extensions.rs"]
+mod extensions;
 #[path = "contracts/history_web.rs"]
 mod history_web;
 #[path = "contracts/services.rs"]

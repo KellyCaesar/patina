@@ -101,6 +101,11 @@ pub struct AppPreferences {
     #[serde(default = "AppPreferences::default_scale")]
     pub window_scale: u16,
     pub schemes: [String; 2],
+    #[serde(
+        default,
+        skip_serializing_if = "crate::settings::ExtensionSettings::is_default"
+    )]
+    pub extensions: crate::settings::ExtensionSettings,
 }
 impl AppPreferences {
     pub const MIN_SCALE: u16 = 50;

@@ -237,6 +237,7 @@ fn preferences() -> AppPreferences {
         theme: Theme::System,
         window_scale: 100,
         schemes: Default::default(),
+        extensions: Default::default(),
     }
 }
 

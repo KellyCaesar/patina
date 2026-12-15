@@ -28,7 +28,8 @@ pub use color::{
 };
 pub use localization::{format_text, localized_data, text, Locale};
 pub use settings::{
-    CloseBehavior, DesktopBehaviorSettings, RemoteStatusBridgeSettings, WebActivityBridgeSettings,
+    CloseBehavior, DesktopBehaviorSettings, ExtensionSettings, InputCollectionFlags,
+    RemoteStatusBridgeSettings, WebActivityBridgeSettings,
 };
 pub use tool_notifications::{
     Delivery as NoticeDelivery, Preferences as NoticePreferences,

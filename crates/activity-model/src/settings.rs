@@ -10,6 +10,92 @@ pub const DEFAULT_REMOTE_STATUS_BRIDGE_URL: &str = "";
 pub const DEFAULT_REMOTE_STATUS_BRIDGE_TOKEN: &str = "";
 pub const DEFAULT_REMOTE_STATUS_BRIDGE_MACHINE_ID: &str = "";
 pub const WEB_ACTIVITY_PORT_MIN: u16 = 1024;
+pub const DEFAULT_INPUT_TRACKING_ENABLED: bool = false;
+pub const DEFAULT_INPUT_KEY_DETAILS_ENABLED: bool = false;
+pub const DEFAULT_INPUT_SHORTCUTS_ENABLED: bool = false;
+pub const DEFAULT_COMPANION_MODE_ENABLED: bool = false;
+pub const INPUT_TRACKING_ENABLED_KEY: &str = "input_tracking_enabled";
+pub const INPUT_KEY_DETAILS_ENABLED_KEY: &str = "input_key_details_enabled";
+pub const INPUT_SHORTCUTS_ENABLED_KEY: &str = "input_shortcuts_enabled";
+pub const COMPANION_MODE_ENABLED_KEY: &str = "companion_mode_enabled";
+
+/// Optional input statistics and companion capabilities.
+///
+/// Every capability defaults to off. Detailed key and shortcut statistics are
+/// separate consent on top of input tracking, so a stored details flag alone
+/// never enables collection.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ExtensionSettings {
+    pub input_tracking: bool,
+    pub input_key_details: bool,
+    pub input_shortcuts: bool,
+    pub companion_mode: bool,
+}
+
+impl ExtensionSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn from_storage_values(
+        input_tracking: Option<&str>,
+        input_key_details: Option<&str>,
+        input_shortcuts: Option<&str>,
+        companion_mode: Option<&str>,
+    ) -> Self {
+        Self {
+            input_tracking: input_tracking
+                .map(|raw| parse_boolean_setting(raw, DEFAULT_INPUT_TRACKING_ENABLED))
+                .unwrap_or(DEFAULT_INPUT_TRACKING_ENABLED),
+            input_key_details: input_key_details
+                .map(|raw| parse_boolean_setting(raw, DEFAULT_INPUT_KEY_DETAILS_ENABLED))
+                .unwrap_or(DEFAULT_INPUT_KEY_DETAILS_ENABLED),
+            input_shortcuts: input_shortcuts
+                .map(|raw| parse_boolean_setting(raw, DEFAULT_INPUT_SHORTCUTS_ENABLED))
+                .unwrap_or(DEFAULT_INPUT_SHORTCUTS_ENABLED),
+            companion_mode: companion_mode
+                .map(|raw| parse_boolean_setting(raw, DEFAULT_COMPANION_MODE_ENABLED))
+                .unwrap_or(DEFAULT_COMPANION_MODE_ENABLED),
+        }
+    }
+
+    /// Whether per-key counts may be collected and stored.
+    pub fn key_details_enabled(&self) -> bool {
+        self.input_tracking && self.input_key_details
+    }
+
+    /// Whether whitelisted shortcut counts may be collected and stored.
+    pub fn shortcut_details_enabled(&self) -> bool {
+        self.input_tracking && self.input_shortcuts
+    }
+
+    /// Effective switches for one sampling period.
+    pub fn effective_input(&self) -> InputCollectionFlags {
+        InputCollectionFlags {
+            totals: self.input_tracking,
+            keys: self.key_details_enabled(),
+            shortcuts: self.shortcut_details_enabled(),
+        }
+    }
+}
+
+/// Collection switches the input pipeline may consult after pause, exclusions
+/// and anonymity have been applied.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputCollectionFlags {
+    pub totals: bool,
+    pub keys: bool,
+    pub shortcuts: bool,
+}
+
+impl InputCollectionFlags {
+    pub const NONE: Self = Self {
+        totals: false,
+        keys: false,
+        shortcuts: false,
+    };
+}
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -284,9 +370,10 @@ pub fn parse_web_activity_port(raw: &str) -> Option<u16> {
 mod tests {
     use super::{
         parse_boolean_setting, parse_close_behavior, parse_web_activity_port, CloseBehavior,
-        DesktopBehaviorSettings, RemoteStatusBridgeSettings, StartupSource, StartupUiStrategy,
-        WebActivityBridgeSettings, WebActivitySettings, DEFAULT_LAUNCH_AT_LOGIN,
-        DEFAULT_START_MINIMIZED, DEFAULT_WEB_ACTIVITY_PORT,
+        DesktopBehaviorSettings, ExtensionSettings, InputCollectionFlags,
+        RemoteStatusBridgeSettings, StartupSource, StartupUiStrategy, WebActivityBridgeSettings,
+        WebActivitySettings, DEFAULT_LAUNCH_AT_LOGIN, DEFAULT_START_MINIMIZED,
+        DEFAULT_WEB_ACTIVITY_PORT,
     };
 
     #[test]
@@ -470,6 +557,51 @@ mod tests {
                 StartupUiStrategy::Show
             );
         }
+    }
+
+    #[test]
+    fn extension_settings_default_off_and_keep_detail_consent_separate() {
+        let defaults = ExtensionSettings::from_storage_values(None, None, None, None);
+        assert_eq!(defaults, ExtensionSettings::default());
+        assert_eq!(defaults.effective_input(), InputCollectionFlags::NONE);
+
+        let details_without_tracking =
+            ExtensionSettings::from_storage_values(Some("0"), Some("1"), Some("1"), Some("1"));
+        assert!(details_without_tracking.input_tracking == false);
+        assert!(details_without_tracking.companion_mode);
+        assert!(!details_without_tracking.key_details_enabled());
+        assert!(!details_without_tracking.shortcut_details_enabled());
+        assert_eq!(
+            details_without_tracking.effective_input(),
+            InputCollectionFlags::NONE
+        );
+
+        let enabled = ExtensionSettings::from_storage_values(
+            Some("true"),
+            Some("YES"),
+            Some("1"),
+            Some("on"),
+        );
+        assert_eq!(
+            enabled.effective_input(),
+            InputCollectionFlags {
+                totals: true,
+                keys: true,
+                shortcuts: true,
+            }
+        );
+
+        let totals_only =
+            ExtensionSettings::from_storage_values(Some("1"), Some("0"), Some("0"), None);
+        assert_eq!(
+            totals_only.effective_input(),
+            InputCollectionFlags {
+                totals: true,
+                keys: false,
+                shortcuts: false,
+            }
+        );
+        assert!(ExtensionSettings::default().is_default());
     }
 
     #[test]

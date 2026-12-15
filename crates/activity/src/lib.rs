@@ -22,7 +22,8 @@ pub use domain::classification::default_category_color;
 pub use patina_i18n::{format_text, localized_data, text, Locale};
 
 pub use domain::settings::{
-    CloseBehavior, DesktopBehaviorSettings, RemoteStatusBridgeSettings, WebActivityBridgeSettings,
+    CloseBehavior, DesktopBehaviorSettings, ExtensionSettings, InputCollectionFlags,
+    RemoteStatusBridgeSettings, WebActivityBridgeSettings,
 };
 
 pub use color::app_color as default_app_color;
