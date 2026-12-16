@@ -172,4 +172,30 @@ mod tests {
         assert!(enabled.cli_enabled);
         assert_eq!(serde_json::to_value(enabled).unwrap(), payload);
     }
+
+    #[test]
+    fn day_start_preference_round_trips_and_validates_range() {
+        let payload = json!({
+            "web":{"enabled":false,"port":12345,"token":""},
+            "remote":{"enabled":false,"url":"","token":"","machine_id":""},
+            "desktop":{"show_tray_icon":true,"close_behavior":"tray",
+                "launch_at_login":false,"start_minimized":true},
+            "gap":180,"idle":900,"minimum":300,"refresh":2,"paused":false,
+            "titles":true,"locale":"EnUs","theme":"Dark","schemes":["light","dark"]
+        });
+        let preferences: AppPreferences = serde_json::from_value(payload).unwrap();
+        assert_eq!(preferences.day_start_minutes, 0);
+        assert!(preferences.valid());
+
+        let mut custom = preferences.clone();
+        custom.day_start_minutes = 240;
+        assert!(custom.valid());
+        let value = serde_json::to_value(&custom).unwrap();
+        assert_eq!(value["day_start_minutes"], json!(240));
+        let restored: AppPreferences = serde_json::from_value(value).unwrap();
+        assert_eq!(restored.day_start_minutes, 240);
+
+        custom.day_start_minutes = 1440;
+        assert!(!custom.valid());
+    }
 }
