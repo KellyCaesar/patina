@@ -192,6 +192,38 @@ pub fn assemble_report(
     }
 }
 
+/// Privacy choices applied before showing or exporting a report.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReportPrivacy {
+    /// Hide application names and rankings from the shared preview.
+    pub hide_apps: bool,
+    /// Hide keyboard and mouse figures and their life-like conversions.
+    pub hide_input: bool,
+}
+
+/// Produce a share-safe copy of `report` according to `privacy`.
+/// Totals and dates remain intact so the summary stays meaningful.
+pub fn apply_privacy(mut report: ReportView, privacy: ReportPrivacy) -> ReportView {
+    if privacy.hide_apps {
+        report.top_apps.clear();
+        report
+            .highlights
+            .retain(|highlight| highlight.id != "top_app");
+    }
+    if privacy.hide_input {
+        report.input.shortcuts.clear();
+        report.input.totals = super::input_stats::InputCountsView::default();
+        report.input.hourly_keys = [0; 24];
+        report.conversions = ReportConversions::default();
+        let hidden = ["keys", "mouse_distance_mm", "book_pages"];
+        report
+            .highlights
+            .retain(|highlight| !hidden.contains(&highlight.id.as_str()));
+    }
+    report
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,5 +293,56 @@ mod tests {
                 "book_pages"
             ]
         );
+    }
+    #[test]
+    fn privacy_hides_apps_or_input_without_changing_totals() {
+        let input = InputStatsSummary {
+            totals: super::super::input_stats::InputCountsView {
+                keys: 1000,
+                mouse_distance_mm: 400_000,
+                ..Default::default()
+            },
+            hourly_keys: [3; 24],
+            ..Default::default()
+        };
+        let base = assemble_report(
+            ReportKind::Monthly,
+            ReportPeriod::Month(2026, 12),
+            0,
+            1,
+            vec![day(0, 500)],
+            vec![("editor.exe".into(), "Editor".into(), 1, 500)],
+            input,
+        );
+        let apps_hidden = apply_privacy(
+            base.clone(),
+            ReportPrivacy {
+                hide_apps: true,
+                hide_input: false,
+            },
+        );
+        assert!(apps_hidden.top_apps.is_empty());
+        assert!(!apps_hidden.highlights.iter().any(|h| h.id == "top_app"));
+        assert_eq!(apps_hidden.total_ms, 500);
+        assert_eq!(apps_hidden.input.totals.keys, 1000);
+
+        let input_hidden = apply_privacy(
+            base,
+            ReportPrivacy {
+                hide_apps: false,
+                hide_input: true,
+            },
+        );
+        assert_eq!(input_hidden.top_apps.len(), 1);
+        assert_eq!(input_hidden.input.totals.keys, 0);
+        assert_eq!(input_hidden.input.hourly_keys, [0; 24]);
+        assert_eq!(input_hidden.conversions.book_pages, 0);
+        let ids: Vec<_> = input_hidden
+            .highlights
+            .iter()
+            .map(|h| h.id.as_str())
+            .collect();
+        assert!(!ids.contains(&"keys"));
+        assert!(ids.contains(&"total_time"));
     }
 }
