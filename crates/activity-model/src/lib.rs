@@ -6,6 +6,7 @@ pub mod backup_schedule;
 pub mod browser_title_privacy;
 pub mod classification;
 pub mod color;
+pub mod companion;
 pub mod export_schedule;
 pub mod focus_history;
 pub mod free_focus;
