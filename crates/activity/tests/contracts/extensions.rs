@@ -193,3 +193,37 @@ async fn achievements_query_backfills_provable_unlocks_from_existing_history(
     pool.close().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn companion_status_query_respects_mode_and_earliest_activity() -> Result<(), super::Error> {
+    use patina_activity::ActivityQueries;
+
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("companion-status.db");
+    let pool = patina_activity::open_database(&path).await?;
+    let queries = ActivityQueries::new(pool.clone());
+    let now = chrono::Local::now().timestamp_millis();
+    let off = queries.companion_status(now).await?;
+    assert!(!off.enabled);
+    assert_eq!(off.state, None);
+
+    sqlx::query("INSERT OR REPLACE INTO settings(key,value) VALUES('companion_mode_enabled','1')")
+        .execute(&pool)
+        .await?;
+    let first = now - 3 * 86_400_000;
+    sqlx::query(
+        "INSERT INTO sessions(app_name,exe_name,window_title,start_time,end_time,duration)
+         VALUES('Editor','editor.exe','',?1,?2,60000)",
+    )
+    .bind(first)
+    .bind(first + 60_000)
+    .execute(&pool)
+    .await?;
+    let on = queries.companion_status(now).await?;
+    assert!(on.enabled);
+    assert!(on.state.is_some());
+    assert!(on.slot.is_some());
+    assert_eq!(on.days_together, 3);
+    pool.close().await;
+    Ok(())
+}
