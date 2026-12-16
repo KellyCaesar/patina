@@ -131,7 +131,9 @@ pub fn companion_status(
     CompanionStatusView {
         enabled: true,
         state: state.map(state_key).map(str::to_owned),
-        slot: Some(slot_key(slot).to_owned()),
+        slot: preferences
+            .greetings_enabled
+            .then(|| slot_key(slot).to_owned()),
         days_together: days,
         special: special.map(special_day_key),
         milestone: milestone_days(days),
@@ -181,6 +183,14 @@ mod tests {
         assert_eq!(normal.special, None);
         assert!(!normal.milestone);
         assert_eq!(normal.slot.as_deref(), Some("afternoon"));
+
+        let quiet = CompanionPreferencesView {
+            greetings_enabled: false,
+            ..Default::default()
+        };
+        let quiet_status = companion_status(date(2026, 12, 20), 14, first, true, &quiet);
+        assert_eq!(quiet_status.slot, None);
+        assert_eq!(quiet_status.state.as_deref(), Some("reading"));
 
         let birthday = CompanionPreferencesView {
             birthday_month: Some(3),
