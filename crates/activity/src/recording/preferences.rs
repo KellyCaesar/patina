@@ -72,8 +72,8 @@ async fn load_preferences_in_tx(
             .map(|key| value(key).unwrap_or("default").trim().to_ascii_lowercase()),
         day_start_minutes: value("day_start_minutes")
             .and_then(|raw| raw.parse::<u16>().ok())
-            .filter(|minutes| *minutes <= crate::day_boundary::MAX_DAY_START_MINUTES)
-            .unwrap_or(crate::day_boundary::DEFAULT_DAY_START_MINUTES),
+            .filter(|minutes| *minutes <= crate::domain::day_boundary::MAX_DAY_START_MINUTES)
+            .unwrap_or(crate::domain::day_boundary::DEFAULT_DAY_START_MINUTES),
         timeline_merge_gap_secs: ((integer_setting("timeline_merge_gap_secs", 180).clamp(60, 300)
             + 30)
             / 60)

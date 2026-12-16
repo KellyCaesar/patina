@@ -104,6 +104,8 @@ pub struct AppPreferences {
     pub theme: Theme,
     #[serde(default = "AppPreferences::default_scale")]
     pub window_scale: u16,
+    #[serde(default, skip_serializing_if = "zero_day_start")]
+    pub day_start_minutes: u16,
     pub schemes: [String; 2],
     #[serde(
         default,
