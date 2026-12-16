@@ -1,4 +1,4 @@
-use super::{achievements, input_stats, wellness};
+use super::{achievements, input_stats, ritual, wellness};
 use crate::domain::settings::ExtensionSettings;
 use crate::domain::tracking::{ActiveSessionSnapshot, TrackingStatusSnapshot};
 use crate::domain::wellness::WellnessSettings;
@@ -261,6 +261,11 @@ impl<'runtime> Recorder<'runtime> {
                 "wellness",
                 host.clone(),
                 wellness::run(pool.clone(), host.clone()),
+            )),
+            runtime.spawn(observe_recorder_task(
+                "rituals",
+                host.clone(),
+                ritual::run(pool.clone(), host.clone()),
             )),
         ];
         let input_stats =

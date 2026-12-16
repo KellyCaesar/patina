@@ -143,7 +143,7 @@ pub async fn persist_deliveries(
     Ok(())
 }
 
-fn host_is_active(host: &RecordingSignals) -> bool {
+pub(crate) fn host_is_active(host: &RecordingSignals) -> bool {
     if host.tracking_paused() {
         return false;
     }
