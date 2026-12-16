@@ -79,6 +79,10 @@ impl Theme {
         }
     }
 }
+pub fn zero_day_start(minutes: &u16) -> bool {
+    *minutes == 0
+}
+
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct AppPreferences {
     #[serde(default)]
@@ -125,6 +129,7 @@ impl AppPreferences {
             && (!self.remote.enabled
                 || (!self.remote.token.trim().is_empty() && self.remote_endpoint_valid()))
             && (60..=300).contains(&self.timeline_merge_gap_secs)
+            && self.day_start_minutes <= crate::day_boundary::MAX_DAY_START_MINUTES
             && self.timeline_merge_gap_secs % 60 == 0
             && (300..=1800).contains(&self.idle_timeout_secs)
             && self.idle_timeout_secs % 60 == 0

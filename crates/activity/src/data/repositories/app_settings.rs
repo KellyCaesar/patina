@@ -132,6 +132,7 @@ fn is_allowed_app_setting_key(key: &str) -> bool {
             | "close_behavior"
             | "theme_mode"
             | "window_scale"
+            | "day_start_minutes"
             | "language"
             | "hourly_activity_chart_mode"
             | "history_timeline_mode"

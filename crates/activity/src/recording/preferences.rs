@@ -23,7 +23,7 @@ async fn load_preferences_in_tx(
          'tracking_paused','title_recording_enabled','language','theme_mode','window_scale','color_scheme_light','color_scheme_dark',
          'show_tray_icon','close_behavior','launch_at_login','start_minimized','web_activity_enabled','web_activity_port','web_activity_token',
          'remote_status_bridge_enabled','remote_status_bridge_url','remote_status_bridge_token','remote_status_bridge_machine_id',
-         'input_tracking_enabled','input_key_details_enabled','input_shortcuts_enabled','companion_mode_enabled')",
+         'input_tracking_enabled','input_key_details_enabled','input_shortcuts_enabled','companion_mode_enabled','day_start_minutes')",
     )
     .fetch_all(&mut **tx)
     .await
@@ -70,6 +70,10 @@ async fn load_preferences_in_tx(
             .unwrap_or_else(AppPreferences::default_scale),
         schemes: ["color_scheme_light", "color_scheme_dark"]
             .map(|key| value(key).unwrap_or("default").trim().to_ascii_lowercase()),
+        day_start_minutes: value("day_start_minutes")
+            .and_then(|raw| raw.parse::<u16>().ok())
+            .filter(|minutes| *minutes <= crate::day_boundary::MAX_DAY_START_MINUTES)
+            .unwrap_or(crate::day_boundary::DEFAULT_DAY_START_MINUTES),
         timeline_merge_gap_secs: ((integer_setting("timeline_merge_gap_secs", 180).clamp(60, 300)
             + 30)
             / 60)
@@ -113,6 +117,7 @@ pub(super) async fn save_preferences(
             ("min_session_secs", preferences.min_session_secs),
             ("refresh_interval_secs", preferences.refresh_interval_secs),
             ("window_scale", i64::from(preferences.window_scale)),
+            ("day_start_minutes", i64::from(preferences.day_start_minutes)),
             ("tracking_paused", i64::from(preferences.paused)),
             ("title_recording_enabled", i64::from(preferences.titles)),
             ("web_activity_enabled", i64::from(preferences.web.enabled)),

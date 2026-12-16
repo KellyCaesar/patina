@@ -236,6 +236,7 @@ fn preferences() -> AppPreferences {
         locale: patina_i18n::Locale::EnUs,
         theme: Theme::System,
         window_scale: 100,
+        day_start_minutes: 0,
         schemes: Default::default(),
         extensions: Default::default(),
     }
