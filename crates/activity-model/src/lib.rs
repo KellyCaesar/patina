@@ -18,6 +18,7 @@ mod lifecycle_detection;
 pub mod notice_gate;
 pub mod pause_schedule;
 pub mod reminder_schedule;
+pub mod ritual;
 pub mod report;
 mod schedule_calendar;
 pub mod settings;
