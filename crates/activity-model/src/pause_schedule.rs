@@ -6,11 +6,12 @@
 
 use crate::day_boundary::DayBoundary;
 use chrono::{Local, TimeZone, Timelike};
+use serde::{Deserialize, Serialize};
 
 pub const THIRTY_MINUTES_MS: i64 = 30 * 60_000;
 pub const ONE_HOUR_MS: i64 = 60 * 60_000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PauseDuration {
     ThirtyMinutes,
     OneHour,

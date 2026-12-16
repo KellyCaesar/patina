@@ -80,7 +80,8 @@ impl Dispatch {
             | WindowRequest::HistoryZoom(_)
             | WindowRequest::HistoryModes(_)
             | WindowRequest::RepairLogin
-            | WindowRequest::SavePreferences(..) => Self::Serial,
+            | WindowRequest::SavePreferences(..)
+            | WindowRequest::PauseFor(_) => Self::Serial,
             WindowRequest::OpenExternal(_)
             | WindowRequest::Storage(_)
             | WindowRequest::Tools(_)
@@ -331,6 +332,10 @@ impl DesktopRequests {
                     error
                 })?;
                 self.tray.behavior.set(desired);
+                Reply::Done
+            }
+            WindowRequest::PauseFor(duration) => {
+                self.recording.set_timed_pause(duration).await?;
                 Reply::Done
             }
             WindowRequest::InputStats { start_ms, end_ms } => Reply::InputStats(

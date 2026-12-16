@@ -366,6 +366,61 @@ impl RecordingControl {
         async move { write.await.map_err(|e| e.to_string())? }
     }
 
+    /// Pause for a bounded duration or resume immediately; `None` clears the pause.
+    pub fn set_timed_pause(
+        &self,
+        duration: Option<crate::domain::pause_schedule::PauseDuration>,
+    ) -> impl std::future::Future<Output = Result<(), String>> + 'static {
+        let host = self.host.clone();
+        let pool = self.pool.clone();
+        let write = self.runtime.spawn(async move {
+            let _guard = host.projection().transition.lock().await;
+            if host
+                .0
+                .power_tasks
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .is_none()
+            {
+                return Err("recorder has stopped".into());
+            }
+            let now = platform::clock::unix_timestamp_millis_i64();
+            let deadline = duration.map(|duration| {
+                crate::domain::pause_schedule::pause_deadline_ms(
+                    now,
+                    duration,
+                    crate::domain::day_boundary::DayBoundary::from_minutes(
+                        host.day_start_minutes(),
+                    ),
+                )
+            });
+            let paused = deadline.is_some();
+            commit_app_setting_mutations(
+                &pool,
+                &[
+                    AppSettingMutation {
+                        key: "tracking_paused".into(),
+                        value: if paused { "1" } else { "0" }.into(),
+                    },
+                    AppSettingMutation {
+                        key: "tracking_pause_until_ms".into(),
+                        value: deadline.unwrap_or(0).to_string(),
+                    },
+                ],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            host.pause().set_after_write(paused, now);
+            host.set_pause_deadline(deadline.unwrap_or(0));
+            host.titles().clear_browser_title();
+            host.titles().clear_anonymous_web();
+            host.projection().note_tracking_policy_change();
+            host.notify();
+            Ok(())
+        });
+        async move { write.await.map_err(|e| e.to_string())? }
+    }
+
     pub fn power(&self, event: &str) {
         let mut pending = self
             .host

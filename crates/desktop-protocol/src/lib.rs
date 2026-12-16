@@ -77,6 +77,7 @@ pub enum WindowRequest {
         patina_activity_model::AppPreferences,
         patina_activity_model::AppPreferences,
     ),
+    PauseFor(Option<model::pause_schedule::PauseDuration>),
     Trends(model::DataRange, model::SeriesKind),
     InputStats {
         start_ms: i64,
@@ -537,6 +538,23 @@ mod tests {
         assert!(
             matches!(&decoded, ToWindow::Answer(32, Ok(boxed)) if matches!(&**boxed, Reply::Report(value) if value == &report))
         );
+    }
+
+    #[test]
+    fn timed_pause_request_round_trips() {
+        for duration in [
+            None,
+            Some(model::pause_schedule::PauseDuration::ThirtyMinutes),
+            Some(model::pause_schedule::PauseDuration::OneHour),
+            Some(model::pause_schedule::PauseDuration::UntilTomorrow),
+        ] {
+            let message = FromWindow::Request(41, Box::new(WindowRequest::PauseFor(duration)));
+            let encoded = serde_json::to_string(&message).unwrap();
+            let decoded: FromWindow = serde_json::from_str(&encoded).unwrap();
+            assert!(
+                matches!(decoded, FromWindow::Request(41, request) if matches!(*request, WindowRequest::PauseFor(value) if value == duration))
+            );
+        }
     }
 
     #[test]
