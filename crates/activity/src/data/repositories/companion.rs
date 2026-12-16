@@ -182,7 +182,24 @@ pub async fn list_wellness_history(
     .await
 }
 
-/// Latest wellness reminders as protocol-facing records.
+/// Achievement definitions merged with stored progress, in static table order.
+pub async fn load_achievement_progress(
+    pool: &Pool<Sqlite>,
+) -> Result<Vec<crate::domain::views::companion::AchievementProgressView>, sqlx::Error> {
+    let stored = list_achievements(pool).await?;
+    let mut out = Vec::new();
+    for def in crate::domain::achievements::ACHIEVEMENTS {
+        let row = stored.iter().find(|row| row.id == def.id);
+        out.push(crate::domain::views::companion::AchievementProgressView {
+            id: def.id.to_string(),
+            progress: row.map_or(0, |row| row.progress.min(def.target)),
+            target: def.target,
+            unlocked_at_ms: row.and_then(|row| row.unlocked_at_ms),
+        });
+    }
+    Ok(out)
+}
+
 pub async fn load_wellness_records(
     pool: &Pool<Sqlite>,
     limit: i64,
@@ -286,6 +303,12 @@ mod tests {
         };
         save_companion_preferences(&pool, saved).await.unwrap();
         assert_eq!(load_companion_preferences(&pool).await.unwrap(), saved);
+        let achievements = load_achievement_progress(&pool).await.unwrap();
+        assert_eq!(
+            achievements.len(),
+            crate::domain::achievements::ACHIEVEMENTS.len()
+        );
+        assert!(achievements.iter().all(|row| row.progress <= row.target));
         let invalid = CompanionPreferences {
             birthday_month: Some(13),
             birthday_day: Some(1),

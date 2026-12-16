@@ -3,7 +3,7 @@ pub use model::views::preferences::{MainNavigation, MainSection};
 use model::views::storage::StorageReply;
 use patina_activity_model as model;
 use patina_activity_model::{AppEdit, CurrentActivity};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
     io::{self, BufRead, BufReader, BufWriter, Read, Write},
     sync::mpsc,
@@ -85,6 +85,7 @@ pub enum WindowRequest {
     WellnessHistory {
         limit: i64,
     },
+    Achievements,
     TitleUsage(model::DataRange),
     TitleIntervals {
         range: model::DataRange,
@@ -238,6 +239,7 @@ reply_types! {
     Trends(model::Trends), History(model::HistoryDay), Today(model::DaySummary), Recent(model::Recent),
     InputStats(model::views::input_stats::InputStatsSummary),
     WellnessHistory(Vec<model::views::companion::WellnessRecord>),
+    Achievements(Vec<model::views::companion::AchievementProgressView>),
     Icons(Vec<(String,String)>), Tools(ToolList), Stopping(Vec<String>), Shortcuts(Vec<model::Shortcut>),
     Installed(tools::Installed), Notices(Vec<tools::Notice>), NoticePreferences(model::NoticePreferences),
     Panel(Vec<tools::Control>), Preview(tools::Preview),

@@ -90,6 +90,14 @@ impl ActivityQueries {
             .await
     }
 
+    pub async fn achievements(
+        &self,
+    ) -> Result<Vec<crate::domain::views::companion::AchievementProgressView>, String> {
+        crate::data::repositories::companion::load_achievement_progress(&self.pool)
+            .await
+            .map_err(|error| format!("load achievements: {error}"))
+    }
+
     pub async fn wellness_history(
         &self,
         limit: i64,
