@@ -83,6 +83,27 @@ async fn history_cleanup_removes_only_expired_sessions_and_their_title_samples()
             .execute(&pool)
             .await?;
         }
+        for (kind, fired) in [("sedentary", cutoff - day), ("eye_rest", cutoff + day)] {
+            sqlx::query(
+                "INSERT INTO wellness_history(kind, fired_at_ms, day_key) VALUES(?1, ?2, ?3)",
+            )
+            .bind(kind)
+            .bind(fired)
+            .bind(patina_activity_model::input_usage::local_day_key(fired))
+            .execute(&pool)
+            .await?;
+        }
+        for day_key in [
+            patina_activity_model::input_usage::local_day_key(cutoff - day),
+            patina_activity_model::input_usage::local_day_key(cutoff + day),
+        ] {
+            sqlx::query(
+                "INSERT INTO ritual_history(day_key, kind, triggered_at_ms) VALUES(?1, 'morning', 1)",
+            )
+            .bind(day_key)
+            .execute(&pool)
+            .await?;
+        }
         let storage = operations(profile.path(), &path, &pool);
         for _ in 0..2 {
             storage.request(R::Cleanup(days)).await?;
@@ -116,6 +137,24 @@ async fn history_cleanup_removes_only_expired_sessions_and_their_title_samples()
         .fetch_one(&reopened)
         .await?;
         assert_eq!(expired_inputs, 0, "{days} days: expired input rows");
+        let companion_rows: i64 = sqlx::query_scalar(
+            "SELECT (SELECT COUNT(*) FROM wellness_history) + (SELECT COUNT(*) FROM ritual_history)",
+        )
+        .fetch_one(&reopened)
+        .await?;
+        assert_eq!(
+            companion_rows, 2,
+            "{days} days: expired companion history removed"
+        );
+        let expired_companion: i64 = sqlx::query_scalar(
+            "SELECT (SELECT COUNT(*) FROM wellness_history WHERE fired_at_ms < ?1)
+                    + (SELECT COUNT(*) FROM ritual_history WHERE day_key < ?2)",
+        )
+        .bind(cutoff)
+        .bind(patina_activity_model::input_usage::local_day_key(cutoff))
+        .fetch_one(&reopened)
+        .await?;
+        assert_eq!(expired_companion, 0, "{days} days: expired companion rows");
         let report = ActivityQueries::new(reopened.clone())
             .title_usage(Some((cutoff - day, cutoff + day)), Locale::EnUs, Some(now))
             .await?;
