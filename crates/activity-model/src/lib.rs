@@ -15,6 +15,7 @@ pub mod free_focus;
 pub mod icon_color;
 pub mod input_usage;
 mod lifecycle_detection;
+pub mod pause_schedule;
 pub mod reminder_schedule;
 pub mod report;
 mod schedule_calendar;
