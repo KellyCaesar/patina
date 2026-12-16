@@ -5,6 +5,7 @@ mod classification_usage;
 pub(crate) mod desktop;
 pub(crate) mod error;
 pub(crate) mod history;
+mod input_stats;
 pub(crate) mod maintenance;
 pub(crate) mod preferences;
 pub(crate) mod queries;

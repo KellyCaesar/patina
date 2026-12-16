@@ -1,3 +1,5 @@
+use super::input_stats;
+use crate::domain::settings::ExtensionSettings;
 use crate::domain::tracking::{ActiveSessionSnapshot, TrackingStatusSnapshot};
 use crate::{data, engine::tracking, platform};
 use data::repositories::app_settings::{commit_app_setting_mutations, AppSettingMutation};
@@ -42,6 +44,7 @@ struct State {
     pause: TrackingPauseRuntimeState,
     titles: TitleRecordingRuntimeState,
     projection: TrackingRuntimeSnapshotState,
+    extensions: tokio::sync::watch::Sender<ExtensionSettings>,
     stopped: AtomicBool,
     changed: Box<dyn Fn() + Send + Sync>,
     power_tasks: std::sync::Mutex<Option<PowerEvents>>,
@@ -56,6 +59,7 @@ impl RecordingSignals {
             pause: Default::default(),
             titles: Default::default(),
             projection: Default::default(),
+            extensions: tokio::sync::watch::channel(ExtensionSettings::default()).0,
             stopped: AtomicBool::new(false),
             changed: Box::new(changed),
             power_tasks: std::sync::Mutex::new(Some(PowerEvents::default())),
@@ -66,6 +70,25 @@ impl RecordingSignals {
     }
     pub(super) fn snapshot_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.0.snapshot_changed.subscribe()
+    }
+    /// Publish optional extension preferences to recording supervisors.
+    pub fn set_extensions(&self, extensions: ExtensionSettings) {
+        self.0.extensions.send_replace(extensions);
+    }
+    pub(crate) fn extensions(&self) -> ExtensionSettings {
+        *self.0.extensions.borrow()
+    }
+    pub(crate) fn tracking_paused(&self) -> bool {
+        self.0
+            .pause
+            .snapshot()
+            .is_none_or(|snapshot| snapshot.tracking_paused)
+    }
+    pub(crate) fn input_session_exe(&self) -> Option<String> {
+        self.0.projection.input_session_exe()
+    }
+    pub(crate) fn subscribe_extensions(&self) -> tokio::sync::watch::Receiver<ExtensionSettings> {
+        self.0.extensions.subscribe()
     }
 }
 impl TrackingHost for RecordingSignals {
@@ -133,6 +156,7 @@ pub struct Recorder<'runtime> {
     runtime: &'runtime tokio::runtime::Runtime,
     control: RecordingControl,
     tasks: std::cell::Cell<Vec<RecordingTask>>,
+    input_stats: std::cell::Cell<Option<input_stats::InputStatsTask>>,
 }
 
 pub async fn open_database(path: &Path) -> Result<SqlitePool, String> {
@@ -176,6 +200,12 @@ impl<'runtime> Recorder<'runtime> {
                 tracking::watchdog::watch(host.clone(), health.clone(), data.clone()),
             )),
         ];
+        let input_stats = input_stats::start(
+            runtime,
+            pool.clone(),
+            host.clone(),
+            host.subscribe_extensions(),
+        );
         Ok(Self {
             runtime,
             control: RecordingControl {
@@ -186,6 +216,7 @@ impl<'runtime> Recorder<'runtime> {
                 data,
             },
             tasks: std::cell::Cell::new(tasks),
+            input_stats: std::cell::Cell::new(Some(input_stats)),
         })
     }
     pub fn control(&self) -> RecordingControl {
@@ -320,9 +351,13 @@ async fn observe_recorder_task(
 
 impl Recorder<'_> {
     pub fn shutdown(&self) -> Result<(), String> {
+        let input_result = match self.input_stats.take() {
+            Some(task) => task.shutdown(self.runtime),
+            None => Ok(()),
+        };
         let tasks = self.tasks.take();
         if tasks.is_empty() {
-            return Ok(());
+            return input_result;
         }
         let mut pending = self
             .control
@@ -361,7 +396,7 @@ impl Recorder<'_> {
             stopped
         });
         platform::windows::native_probe::shutdown();
-        result
+        input_result.and(result)
     }
 }
 

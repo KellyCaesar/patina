@@ -619,6 +619,11 @@ impl InputSession {
         self.pointer.reset();
     }
 
+    /// Drop only the cursor reference after a failed sample or display change.
+    pub fn reset_cursor(&mut self) {
+        self.pointer.reset();
+    }
+
     pub fn keyboard(&self) -> &KeyboardTracker {
         &self.keyboard
     }
@@ -636,6 +641,17 @@ pub fn effective_flags(
     } else {
         settings.effective_input()
     }
+}
+
+/// Local calendar day key for shortcut counts. Phase 5 replaces this with the
+/// configurable logical-day boundary shared by all statistics.
+pub fn local_day_key(now_ms: i64) -> String {
+    use chrono::TimeZone;
+    chrono::Local
+        .timestamp_millis_opt(now_ms)
+        .single()
+        .map(|timestamp| timestamp.date_naive().format("%Y-%m-%d").to_string())
+        .unwrap_or_default()
 }
 
 pub fn minute_floor(now_ms: i64) -> i64 {
@@ -1430,5 +1446,20 @@ mod tests {
             effective_flags(&ExtensionSettings::default(), false, false, false),
             InputCollectionFlags::NONE
         );
+    }
+
+    #[test]
+    fn local_day_key_formats_calendar_date() {
+        let key = local_day_key(1_800_000_000_000);
+        assert_eq!(key.len(), 10);
+        assert_eq!(key.as_bytes()[4], b'-');
+        assert_eq!(key.as_bytes()[7], b'-');
+        assert!(key.bytes().enumerate().all(|(index, byte)| {
+            if index == 4 || index == 7 {
+                byte == b'-'
+            } else {
+                byte.is_ascii_digit()
+            }
+        }));
     }
 }

@@ -274,6 +274,7 @@ pub fn launch(
             }
         }
     });
+    signals.set_extensions(initial.extensions);
     let recorder = Recorder::start(runtime, pool.clone(), signals.clone())?;
     let recording = recorder.control();
     let bridges = Arc::new(ActivityBridges::new(pool.clone(), signals.clone()));

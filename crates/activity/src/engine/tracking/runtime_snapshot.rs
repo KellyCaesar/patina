@@ -189,6 +189,23 @@ impl TrackingRuntimeSnapshotState {
         Some(snapshot)
     }
 
+    /// Executable name that may receive input statistics right now.
+    ///
+    /// Returns `None` unless the lifecycle accepts the current sample, the
+    /// window is not anonymized, tracking is active and a live session exists.
+    pub fn input_session_exe(&self) -> Option<String> {
+        let (generation, exe_name) = {
+            let guard = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+            let snapshot = guard.as_ref()?;
+            if snapshot.anonymous || !snapshot.status.is_tracking_active {
+                return None;
+            }
+            let session = snapshot.active_session.as_ref()?;
+            (snapshot.generation, session.exe_name.trim().to_owned())
+        };
+        (!exe_name.is_empty() && self.accepts_sample(generation)).then_some(exe_name)
+    }
+
     pub fn replace_active_session(&self, active_session: Option<ActiveSessionSnapshot>) {
         match self.inner.lock() {
             Ok(mut guard) => {

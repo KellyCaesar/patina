@@ -504,6 +504,9 @@ impl Preferences {
             if old.titles != next.titles {
                 host.titles().set_enabled(next.titles);
             }
+            if old.extensions != next.extensions {
+                host.set_extensions(committed.extensions);
+            }
             if old.web != next.web || old.remote != next.remote {
                 live.bridges.apply(&committed);
             }

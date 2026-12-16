@@ -11,6 +11,8 @@ pub mod windows {
     #[cfg(feature = "sampling")]
     pub mod handles;
     #[cfg(feature = "sampling")]
+    pub mod input_raw;
+    #[cfg(feature = "sampling")]
     pub mod icon;
     pub mod job;
     #[cfg(feature = "sampling")]
