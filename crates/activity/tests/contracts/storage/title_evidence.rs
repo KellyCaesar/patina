@@ -304,3 +304,76 @@ async fn observed_title_intervals_survive_reopen_and_historical_snapshot_restore
     pool.close().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn backup_restore_preserves_input_and_companion_tables() -> Result<(), Error> {
+    let root = tempfile::tempdir()?;
+    let profile = root.path();
+    let path = profile.join("patina.db");
+    let pool = open_database(&path).await?;
+    for sql in [
+        "INSERT INTO input_usage(minute_start_ms,exe_name,keys) VALUES(60000,'editor.exe',7)",
+        "INSERT INTO key_usage(hour_start_ms,virtual_key,count) VALUES(0,65,3)",
+        "INSERT INTO shortcut_usage(day_key,combo,count) VALUES('2026-12-16','Ctrl+C',2)",
+        "INSERT INTO achievement_progress(id,progress,unlocked_at_ms) VALUES('first_signal',1,5)",
+        "INSERT INTO ritual_history(day_key,kind,triggered_at_ms) VALUES('2026-12-16','morning',6)",
+        "INSERT INTO wellness_history(kind,fired_at_ms,day_key) VALUES('sedentary',7,'2026-12-16')",
+        "UPDATE companion_preferences SET reduced_motion=1,birthday_month=6,birthday_day=18 WHERE id=1",
+    ] {
+        sqlx::query(sql).execute(&pool).await?;
+    }
+    let storage = operations(profile, &path, &pool);
+    let archive = profile.join("backup.zip");
+    let StorageReply::Backup(_) = storage.request(R::Backup(archive.clone())).await? else {
+        panic!("expected backup result")
+    };
+    sqlx::raw_sql(
+        "DELETE FROM input_usage;
+         DELETE FROM key_usage;
+         DELETE FROM shortcut_usage;
+         DELETE FROM achievement_progress;
+         DELETE FROM ritual_history;
+         DELETE FROM wellness_history;",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "UPDATE companion_preferences SET reduced_motion=0,birthday_month=NULL,birthday_day=NULL WHERE id=1",
+    )
+    .execute(&pool)
+    .await?;
+    let StorageReply::Restore(preview) = storage
+        .request(R::PreviewRestore(archive.to_string_lossy().into()))
+        .await?
+    else {
+        panic!("expected restore preview")
+    };
+    storage
+        .request(R::Restore {
+            hash: preview.preview.hash,
+            replace: true,
+        })
+        .await?;
+    let keys: i64 = sqlx::query_scalar(
+        "SELECT keys FROM input_usage WHERE minute_start_ms=60000 AND exe_name='editor.exe'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(keys, 7);
+    let total: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM key_usage) + (SELECT COUNT(*) FROM shortcut_usage)
+                + (SELECT COUNT(*) FROM achievement_progress) + (SELECT COUNT(*) FROM ritual_history)
+                + (SELECT COUNT(*) FROM wellness_history)",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(total, 5);
+    let (motion, month, day): (i64, Option<i64>, Option<i64>) = sqlx::query_as(
+        "SELECT reduced_motion, birthday_month, birthday_day FROM companion_preferences WHERE id=1",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!((motion, month, day), (1, Some(6), Some(18)));
+    pool.close().await;
+    Ok(())
+}
