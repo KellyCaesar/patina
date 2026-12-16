@@ -227,3 +227,30 @@ async fn companion_status_query_respects_mode_and_earliest_activity() -> Result<
     pool.close().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn day_start_minutes_round_trips_through_storage() -> Result<(), super::Error> {
+    use patina_activity::{Locale, Preferences};
+
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("day-boundary.db");
+    let pool = patina_activity::open_database(&path).await?;
+    let service = Preferences::new(pool.clone(), Locale::EnUs);
+    let original = service.preferences().await?;
+    assert_eq!(original.day_start_minutes, 0);
+    let mut custom = original.clone();
+    custom.day_start_minutes = 240;
+    service.save_preferences(original, custom).await?;
+    assert_eq!(service.preferences().await?.day_start_minutes, 240);
+    pool.close().await;
+    let reopened = patina_activity::open_database(&path).await?;
+    assert_eq!(
+        Preferences::new(reopened.clone(), Locale::EnUs)
+            .preferences()
+            .await?
+            .day_start_minutes,
+        240
+    );
+    reopened.close().await;
+    Ok(())
+}
