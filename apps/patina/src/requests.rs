@@ -102,6 +102,7 @@ impl Dispatch {
             | WindowRequest::History { .. }
             | WindowRequest::Today
             | WindowRequest::Recent
+            | WindowRequest::InputStats { .. }
             | WindowRequest::Icons(_)
             | WindowRequest::Edit(..) => Self::Parallel,
         }
