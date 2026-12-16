@@ -17,3 +17,4 @@ mod timeline;
 mod titles;
 pub(crate) mod today;
 pub(crate) mod tools;
+pub(crate) mod wellness;
