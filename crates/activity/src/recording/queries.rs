@@ -120,9 +120,16 @@ impl ActivityQueries {
         achievements::evaluate_and_persist(&self.pool, now_ms).await
     }
 
+    /// Evaluate achievement rules against local history before returning progress,
+    /// so existing history silently backfills provable unlocks.
     pub async fn achievements(
         &self,
     ) -> Result<Vec<crate::domain::views::companion::AchievementProgressView>, String> {
+        achievements::evaluate_and_persist(
+            &self.pool,
+            crate::platform::clock::unix_timestamp_millis_i64(),
+        )
+        .await?;
         crate::data::repositories::companion::load_achievement_progress(&self.pool)
             .await
             .map_err(|error| format!("load achievements: {error}"))

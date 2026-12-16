@@ -156,3 +156,40 @@ async fn wellness_preferences_round_trip_and_reject_out_of_range() -> Result<(),
     reopened.close().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn achievements_query_backfills_provable_unlocks_from_existing_history(
+) -> Result<(), super::Error> {
+    use patina_activity::ActivityQueries;
+
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("achievement-backfill.db");
+    let pool = patina_activity::open_database(&path).await?;
+    let now = chrono::Local::now().timestamp_millis();
+    sqlx::query(
+        "INSERT INTO sessions(app_name,exe_name,window_title,start_time,end_time,duration)
+         VALUES('Editor','editor.exe','',?1,?2,60000)",
+    )
+    .bind(now - 120_000)
+    .bind(now - 60_000)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO input_usage(minute_start_ms,exe_name,keys) VALUES(?1,'editor.exe',1400)",
+    )
+    .bind((now - 120_000) / 60_000 * 60_000)
+    .execute(&pool)
+    .await?;
+
+    let queries = ActivityQueries::new(pool.clone());
+    let first = queries.achievements().await?;
+    let first_signal = first.iter().find(|row| row.id == "first_signal").unwrap();
+    assert!(first_signal.unlocked_at_ms.is_some());
+    assert_eq!(first_signal.progress, first_signal.target);
+    // Repeated queries do not move the unlock timestamp.
+    let second = queries.achievements().await?;
+    let again = second.iter().find(|row| row.id == "first_signal").unwrap();
+    assert_eq!(again.unlocked_at_ms, first_signal.unlocked_at_ms);
+    pool.close().await;
+    Ok(())
+}
