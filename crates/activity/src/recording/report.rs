@@ -44,11 +44,20 @@ pub(super) async fn load(
             .ok_or_else(|| "report date overflow".to_string())?;
     }
 
-    let range = DataRange {
-        dates: Some((start_ms, last_end_ms)),
-        period: DayPeriod::All,
+    let trends = if start_ms >= now {
+        // Entire period is in the future: keep the day shape with zero totals.
+        crate::domain::views::analysis::Trends {
+            earliest: None,
+            days: Vec::new(),
+            series: Vec::new(),
+        }
+    } else {
+        let range = DataRange {
+            dates: Some((start_ms, last_end_ms)),
+            period: DayPeriod::All,
+        };
+        analysis::load(queries.pool.clone(), range, SeriesKind::App, locale).await?
     };
-    let trends = analysis::load(queries.pool.clone(), range, SeriesKind::App, locale).await?;
 
     let mut totals_by_start = BTreeMap::<i64, i64>::new();
     let mut apps = Vec::with_capacity(trends.series.len());

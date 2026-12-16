@@ -6,12 +6,14 @@ mod classification_handoff;
 mod classification_linked_history;
 #[path = "contracts/classification_web.rs"]
 mod classification_web;
-#[path = "../../test-support/recording.rs"]
-mod fixture;
 #[path = "contracts/extensions.rs"]
 mod extensions;
+#[path = "../../test-support/recording.rs"]
+mod fixture;
 #[path = "contracts/history_web.rs"]
 mod history_web;
+#[path = "contracts/reports.rs"]
+mod reports;
 #[path = "contracts/services.rs"]
 mod services;
 #[path = "contracts/storage.rs"]
