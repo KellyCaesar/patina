@@ -90,6 +90,15 @@ impl ActivityQueries {
             .await
     }
 
+    pub async fn wellness_history(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<crate::domain::views::companion::WellnessRecord>, String> {
+        crate::data::repositories::companion::load_wellness_records(&self.pool, limit)
+            .await
+            .map_err(|error| format!("load wellness history: {error}"))
+    }
+
     pub async fn input_stats(
         &self,
         start_ms: i64,

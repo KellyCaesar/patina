@@ -103,6 +103,7 @@ impl Dispatch {
             | WindowRequest::Today
             | WindowRequest::Recent
             | WindowRequest::InputStats { .. }
+            | WindowRequest::WellnessHistory { .. }
             | WindowRequest::Icons(_)
             | WindowRequest::Edit(..) => Self::Parallel,
         }
@@ -329,6 +330,11 @@ impl DesktopRequests {
             WindowRequest::InputStats { start_ms, end_ms } => Reply::InputStats(
                 self.queries
                     .run(|q| async move { q.input_stats(start_ms, end_ms).await })
+                    .await?,
+            ),
+            WindowRequest::WellnessHistory { limit } => Reply::WellnessHistory(
+                self.queries
+                    .run(|q| async move { q.wellness_history(limit).await })
                     .await?,
             ),
             WindowRequest::TitleUsage(range) => {

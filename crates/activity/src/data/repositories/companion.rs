@@ -182,6 +182,22 @@ pub async fn list_wellness_history(
     .await
 }
 
+/// Latest wellness reminders as protocol-facing records.
+pub async fn load_wellness_records(
+    pool: &Pool<Sqlite>,
+    limit: i64,
+) -> Result<Vec<crate::domain::views::companion::WellnessRecord>, sqlx::Error> {
+    Ok(list_wellness_history(pool, limit)
+        .await?
+        .into_iter()
+        .map(|row| crate::domain::views::companion::WellnessRecord {
+            kind: row.kind,
+            fired_at_ms: row.fired_at_ms,
+            day_key: row.day_key,
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

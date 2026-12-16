@@ -1,5 +1,6 @@
 pub mod analysis;
 pub mod classification;
+pub mod companion;
 pub mod dav;
 pub mod deletion;
 pub mod history;

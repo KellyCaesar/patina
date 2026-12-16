@@ -82,6 +82,9 @@ pub enum WindowRequest {
         start_ms: i64,
         end_ms: i64,
     },
+    WellnessHistory {
+        limit: i64,
+    },
     TitleUsage(model::DataRange),
     TitleIntervals {
         range: model::DataRange,
@@ -162,6 +165,7 @@ pub enum Reply {
     Today(model::DaySummary),
     Recent(model::Recent),
     InputStats(model::views::input_stats::InputStatsSummary),
+    WellnessHistory(Vec<model::views::companion::WellnessRecord>),
     Icons(Vec<(String, String)>),
     Tools(ToolList),
     Stopping(Vec<String>),
@@ -233,6 +237,7 @@ reply_types! {
     ClassificationUsage(std::collections::BTreeMap<String, model::ClassificationUsage>),
     Trends(model::Trends), History(model::HistoryDay), Today(model::DaySummary), Recent(model::Recent),
     InputStats(model::views::input_stats::InputStatsSummary),
+    WellnessHistory(Vec<model::views::companion::WellnessRecord>),
     Icons(Vec<(String,String)>), Tools(ToolList), Stopping(Vec<String>), Shortcuts(Vec<model::Shortcut>),
     Installed(tools::Installed), Notices(Vec<tools::Notice>), NoticePreferences(model::NoticePreferences),
     Panel(Vec<tools::Control>), Preview(tools::Preview),
