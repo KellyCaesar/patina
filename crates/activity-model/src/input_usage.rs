@@ -643,14 +643,23 @@ pub fn effective_flags(
     }
 }
 
-/// Local calendar day key for shortcut counts. Phase 5 replaces this with the
-/// configurable logical-day boundary shared by all statistics.
+/// Local calendar day key for shortcut counts at the default midnight boundary.
 pub fn local_day_key(now_ms: i64) -> String {
+    local_day_key_at(now_ms, crate::day_boundary::DayBoundary::default())
+}
+
+/// Logical day key using the configured statistics day boundary.
+pub fn local_day_key_at(now_ms: i64, boundary: crate::day_boundary::DayBoundary) -> String {
     use chrono::TimeZone;
     chrono::Local
         .timestamp_millis_opt(now_ms)
         .single()
-        .map(|timestamp| timestamp.date_naive().format("%Y-%m-%d").to_string())
+        .map(|timestamp| {
+            boundary
+                .logical_day(timestamp.date_naive(), timestamp.time())
+                .format("%Y-%m-%d")
+                .to_string()
+        })
         .unwrap_or_default()
 }
 
@@ -1461,5 +1470,12 @@ mod tests {
                 byte.is_ascii_digit()
             }
         }));
+        assert_eq!(
+            key,
+            local_day_key_at(
+                1_800_000_000_000,
+                crate::day_boundary::DayBoundary::default()
+            )
+        );
     }
 }
