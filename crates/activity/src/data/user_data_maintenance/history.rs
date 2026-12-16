@@ -74,6 +74,23 @@ pub(crate) async fn delete_sessions_before_in_pool(
         .map_err(|error| {
             SqliteOperationError::from_sqlx("delete historical web activity", error)
         })?;
+    sqlx::query("DELETE FROM input_usage WHERE minute_start_ms < ?")
+        .bind(cutoff_time)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| SqliteOperationError::from_sqlx("delete historical input usage", error))?;
+    sqlx::query("DELETE FROM key_usage WHERE hour_start_ms < ?")
+        .bind(cutoff_time)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| SqliteOperationError::from_sqlx("delete historical key usage", error))?;
+    sqlx::query("DELETE FROM shortcut_usage WHERE day_key < ?")
+        .bind(crate::domain::input_usage::local_day_key(cutoff_time))
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| {
+            SqliteOperationError::from_sqlx("delete historical shortcut usage", error)
+        })?;
     icon_retention::prune_apps(&mut tx, &apps, &named)
         .await
         .map_err(cache_error)?;

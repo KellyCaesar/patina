@@ -48,6 +48,41 @@ async fn history_cleanup_removes_only_expired_sessions_and_their_title_samples()
             .execute(&pool)
             .await?;
         }
+        for (exe, start) in [
+            ("editor.exe", ((cutoff - day) / 60_000) * 60_000),
+            ("editor.exe", ((cutoff + day) / 60_000) * 60_000),
+        ] {
+            sqlx::query(
+                "INSERT INTO input_usage(minute_start_ms, exe_name, keys)
+                 VALUES(?1, ?2, 3)",
+            )
+            .bind(start)
+            .bind(exe)
+            .execute(&pool)
+            .await?;
+        }
+        for start in [
+            ((cutoff - day) / 3_600_000) * 3_600_000,
+            ((cutoff + day) / 3_600_000) * 3_600_000,
+        ] {
+            sqlx::query(
+                "INSERT INTO key_usage(hour_start_ms, virtual_key, count) VALUES(?1, 65, 2)",
+            )
+            .bind(start)
+            .execute(&pool)
+            .await?;
+        }
+        for day_key in [
+            patina_activity_model::input_usage::local_day_key(cutoff - day),
+            patina_activity_model::input_usage::local_day_key(cutoff + day),
+        ] {
+            sqlx::query(
+                "INSERT INTO shortcut_usage(day_key, combo, count) VALUES(?1, 'Ctrl+C', 1)",
+            )
+            .bind(day_key)
+            .execute(&pool)
+            .await?;
+        }
         let storage = operations(profile.path(), &path, &pool);
         for _ in 0..2 {
             storage.request(R::Cleanup(days)).await?;
@@ -61,6 +96,26 @@ async fn history_cleanup_removes_only_expired_sessions_and_their_title_samples()
             let titles: Vec<String> = sqlx::query_scalar(sql).fetch_all(&reopened).await?;
             assert_eq!(titles, ["retained"], "{days} days: {sql}");
         }
+        let input_rows: i64 = sqlx::query_scalar(
+            "SELECT (SELECT COUNT(*) FROM input_usage) + (SELECT COUNT(*) FROM key_usage)
+                    + (SELECT COUNT(*) FROM shortcut_usage)",
+        )
+        .fetch_one(&reopened)
+        .await?;
+        assert_eq!(
+            input_rows, 3,
+            "{days} days: expired input statistics removed"
+        );
+        let expired_inputs: i64 = sqlx::query_scalar(
+            "SELECT (SELECT COUNT(*) FROM input_usage WHERE minute_start_ms < ?1)
+                    + (SELECT COUNT(*) FROM key_usage WHERE hour_start_ms < ?1)
+                    + (SELECT COUNT(*) FROM shortcut_usage WHERE day_key < ?2)",
+        )
+        .bind(cutoff)
+        .bind(patina_activity_model::input_usage::local_day_key(cutoff))
+        .fetch_one(&reopened)
+        .await?;
+        assert_eq!(expired_inputs, 0, "{days} days: expired input rows");
         let report = ActivityQueries::new(reopened.clone())
             .title_usage(Some((cutoff - day, cutoff + day)), Locale::EnUs, Some(now))
             .await?;
