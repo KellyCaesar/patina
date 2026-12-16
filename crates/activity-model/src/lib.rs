@@ -13,6 +13,7 @@ pub mod icon_color;
 pub mod input_usage;
 mod lifecycle_detection;
 pub mod reminder_schedule;
+pub mod report;
 mod schedule_calendar;
 pub mod settings;
 #[cfg(any(test, feature = "testing"))]
