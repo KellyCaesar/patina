@@ -9,6 +9,7 @@ pub mod input_stats;
 pub mod mini;
 pub mod preferences;
 pub mod recent;
+pub mod report;
 pub mod shortcuts;
 pub mod storage;
 pub mod today;

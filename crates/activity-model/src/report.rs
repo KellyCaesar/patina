@@ -6,6 +6,7 @@
 //! December 15 for the current year.
 
 use chrono::{Datelike, Days, NaiveDate, Weekday};
+use serde::{Deserialize, Serialize};
 
 pub const ANNUAL_REVIEW_OPEN_MONTH: u32 = 12;
 pub const ANNUAL_REVIEW_OPEN_DAY: u32 = 15;
@@ -15,14 +16,14 @@ pub const TRACK_LAP_METRES: f64 = 400.0;
 pub const SCROLL_METRES_PER_TICK: f64 = 0.04;
 pub const FLOOR_METRES: f64 = 3.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReportKind {
     Weekly,
     Monthly,
     Annual,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReportPeriod {
     /// `start` is the Monday of the reported week.
     Week(NaiveDate),
