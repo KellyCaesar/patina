@@ -167,6 +167,7 @@ pub enum Reply {
     Recent(model::Recent),
     InputStats(model::views::input_stats::InputStatsSummary),
     WellnessHistory(Vec<model::views::companion::WellnessRecord>),
+    Achievements(Vec<model::views::companion::AchievementProgressView>),
     Icons(Vec<(String, String)>),
     Tools(ToolList),
     Stopping(Vec<String>),
