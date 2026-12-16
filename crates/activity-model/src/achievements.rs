@@ -239,12 +239,13 @@ mod tests {
             "undo_master",
             "old_friend",
             "night_owl",
+            "early_bird",
             "seven_day_streak",
             "programmer_day",
         ] {
             assert!(ids.contains(&expected), "{expected}");
         }
-        assert!(!ids.contains(&"early_bird"));
+        assert_eq!(ids.len(), ACHIEVEMENTS.len());
     }
 
     #[test]
