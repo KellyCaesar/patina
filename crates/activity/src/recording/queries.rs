@@ -90,6 +90,22 @@ impl ActivityQueries {
             .await
     }
 
+    pub async fn companion_preferences(
+        &self,
+    ) -> Result<crate::domain::views::companion::CompanionPreferencesView, String> {
+        crate::data::repositories::companion::load_companion_preferences_view(&self.pool)
+            .await
+            .map_err(|error| format!("load companion preferences: {error}"))
+    }
+
+    pub async fn save_companion_preferences(
+        &self,
+        value: crate::domain::views::companion::CompanionPreferencesView,
+    ) -> Result<(), String> {
+        crate::data::repositories::companion::save_companion_preferences_view(&self.pool, value)
+            .await
+    }
+
     pub async fn achievements(
         &self,
     ) -> Result<Vec<crate::domain::views::companion::AchievementProgressView>, String> {

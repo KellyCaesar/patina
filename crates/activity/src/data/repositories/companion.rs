@@ -109,6 +109,38 @@ impl Default for CompanionPreferences {
     }
 }
 
+/// Companion preferences as protocol-facing view records.
+pub async fn load_companion_preferences_view(
+    pool: &Pool<Sqlite>,
+) -> Result<crate::domain::views::companion::CompanionPreferencesView, sqlx::Error> {
+    let value = load_companion_preferences(pool).await?;
+    Ok(crate::domain::views::companion::CompanionPreferencesView {
+        greetings_enabled: value.greetings_enabled,
+        rituals_enabled: value.rituals_enabled,
+        reduced_motion: value.reduced_motion,
+        birthday_month: value.birthday_month,
+        birthday_day: value.birthday_day,
+    })
+}
+
+/// Validate and persist protocol-facing companion preferences.
+pub async fn save_companion_preferences_view(
+    pool: &Pool<Sqlite>,
+    value: crate::domain::views::companion::CompanionPreferencesView,
+) -> Result<(), String> {
+    save_companion_preferences(
+        pool,
+        CompanionPreferences {
+            greetings_enabled: value.greetings_enabled,
+            rituals_enabled: value.rituals_enabled,
+            reduced_motion: value.reduced_motion,
+            birthday_month: value.birthday_month,
+            birthday_day: value.birthday_day,
+        },
+    )
+    .await
+}
+
 pub async fn load_companion_preferences(
     pool: &Pool<Sqlite>,
 ) -> Result<CompanionPreferences, sqlx::Error> {

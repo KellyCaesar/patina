@@ -105,6 +105,8 @@ impl Dispatch {
             | WindowRequest::InputStats { .. }
             | WindowRequest::WellnessHistory { .. }
             | WindowRequest::Achievements
+            | WindowRequest::CompanionPreferences
+            | WindowRequest::SaveCompanionPreferences(_)
             | WindowRequest::Icons(_)
             | WindowRequest::Edit(..) => Self::Parallel,
         }
@@ -343,6 +345,17 @@ impl DesktopRequests {
                     .run(|q| async move { q.achievements().await })
                     .await?,
             ),
+            WindowRequest::CompanionPreferences => Reply::CompanionPreferences(
+                self.queries
+                    .run(|q| async move { q.companion_preferences().await })
+                    .await?,
+            ),
+            WindowRequest::SaveCompanionPreferences(value) => {
+                self.queries
+                    .run(|q| async move { q.save_companion_preferences(value).await })
+                    .await?;
+                Reply::Done
+            }
             WindowRequest::TitleUsage(range) => {
                 let last = self.recording.last_successful_sample_ms();
                 Reply::TitleUsage(
