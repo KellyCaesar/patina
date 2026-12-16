@@ -160,6 +160,13 @@ impl WindowCaller {
     }
 }
 
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis().min(i64::MAX as u128) as i64)
+        .unwrap_or_default()
+}
+
 fn activity_error(error: ActivityError) -> RequestError {
     match error {
         ActivityError::Conflict(message) => RequestError::Conflict(message),
@@ -369,17 +376,11 @@ impl DesktopRequests {
                     .run(|q| async move { q.ritual_history(limit).await })
                     .await?,
             ),
-            WindowRequest::CompanionStatus => {
-                let now_ms = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|elapsed| elapsed.as_millis().min(i64::MAX as u128) as i64)
-                    .unwrap_or_default();
-                Reply::CompanionStatus(
-                    self.queries
-                        .run(|q| async move { q.companion_status(now_ms).await })
-                        .await?,
-                )
-            }
+            WindowRequest::CompanionStatus => Reply::CompanionStatus(
+                self.queries
+                    .run(|q| async move { q.companion_status(now_millis()).await })
+                    .await?,
+            ),
             WindowRequest::Report(period) => Reply::Report(
                 self.queries
                     .run(|q| async move { q.report(period, locale).await })
@@ -446,11 +447,26 @@ impl DesktopRequests {
                         .await?,
                 )
             }
-            WindowRequest::Today => Reply::Today(
-                self.queries
-                    .run(|queries| async move { queries.load_today_summary(locale).await })
-                    .await?,
-            ),
+            WindowRequest::Today => {
+                let boundary_minutes = prefs.day_start_minutes();
+                Reply::Today(
+                    self.queries
+                        .run(move |queries| async move {
+                            if boundary_minutes == 0 {
+                                queries.load_today_summary(locale).await
+                            } else {
+                                queries
+                                    .load_day_summary_with_boundary(
+                                        now_millis(),
+                                        locale,
+                                        boundary_minutes,
+                                    )
+                                    .await
+                            }
+                        })
+                        .await?,
+                )
+            }
             WindowRequest::Recent => {
                 let last_sample = self.recording.last_successful_sample_ms();
                 Reply::Recent(

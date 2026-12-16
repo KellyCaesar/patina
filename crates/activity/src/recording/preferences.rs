@@ -376,6 +376,13 @@ async fn write_main_navigation(
 }
 
 impl Preferences {
+    /// Current statistics day boundary in local minutes.
+    pub fn day_start_minutes(&self) -> u16 {
+        self.live
+            .as_ref()
+            .map_or(0, |live| live.signals.day_start_minutes())
+    }
+
     pub fn new(pool: SqlitePool, locale: crate::Locale) -> Self {
         Self {
             pool,
