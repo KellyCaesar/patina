@@ -1,4 +1,4 @@
-use super::input_stats;
+use super::{achievements, input_stats};
 use crate::domain::settings::ExtensionSettings;
 use crate::domain::tracking::{ActiveSessionSnapshot, TrackingStatusSnapshot};
 use crate::{data, engine::tracking, platform};
@@ -236,6 +236,11 @@ impl<'runtime> Recorder<'runtime> {
                 host.clone(),
                 watch_pause_deadline(control.clone()),
             )),
+            runtime.spawn(observe_recorder_task(
+                "achievements",
+                host.clone(),
+                refresh_achievements_periodically(pool.clone()),
+            )),
         ];
         let input_stats =
             input_stats::start(runtime, pool, host.clone(), host.subscribe_extensions());
@@ -356,6 +361,17 @@ impl RecordingControl {
         tasks.tasks.spawn_on(async move {
             tracking::runtime::handle_power_lifecycle_event(host, data.as_ref()).await
         }, &self.runtime);
+    }
+}
+
+async fn refresh_achievements_periodically(pool: SqlitePool) -> Result<(), String> {
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
+    loop {
+        interval.tick().await;
+        let now = platform::clock::unix_timestamp_millis_i64();
+        if let Err(error) = achievements::evaluate_and_persist(&pool, now).await {
+            eprintln!("achievement evaluation: {error}");
+        }
     }
 }
 
