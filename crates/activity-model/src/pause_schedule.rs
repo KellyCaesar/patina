@@ -27,28 +27,9 @@ pub fn pause_deadline_ms(now_ms: i64, duration: PauseDuration, boundary: DayBoun
         PauseDuration::ThirtyMinutes => now_ms.saturating_add(THIRTY_MINUTES_MS),
         PauseDuration::OneHour => now_ms.saturating_add(ONE_HOUR_MS),
         PauseDuration::UntilTomorrow => {
-            let local = match Local.timestamp_millis_opt(now_ms).single() {
-                Some(value) => value,
-                None => return now_ms.saturating_add(86_400_000),
-            };
-            let time = local.time();
-            let today = local.date_naive();
-            let next_day = boundary
-                .logical_day(today, time)
-                .checked_add_signed(chrono::Duration::days(1))
-                .unwrap_or(today);
-            let deadline_time = chrono::NaiveTime::from_hms_opt(
-                u32::from(boundary.hour()),
-                u32::from(boundary.minute()),
-                0,
-            )
-            .expect("valid day boundary");
-            Local
-                .from_local_datetime(&next_day.and_time(deadline_time))
-                .earliest()
-                .map_or(now_ms.saturating_add(86_400_000), |value| {
-                    value.timestamp_millis()
-                })
+            crate::day_boundary::logical_day_bounds_ms(now_ms, boundary)
+                .map(|(_, end)| end)
+                .unwrap_or_else(|_| now_ms.saturating_add(86_400_000))
         }
     }
 }

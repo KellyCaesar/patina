@@ -3,7 +3,7 @@
 //! The default day starts at 00:00. A custom start (for example 04:00) assigns
 //! local clock times before the boundary to the previous logical day.
 
-use chrono::{Duration, NaiveDate, NaiveTime, Timelike};
+use chrono::{Duration, Local, NaiveDate, NaiveTime, TimeZone, Timelike};
 
 pub const DEFAULT_DAY_START_MINUTES: u16 = 0;
 pub const MAX_DAY_START_MINUTES: u16 = 1439;
@@ -80,6 +80,30 @@ impl DayBoundary {
     }
 }
 
+/// Local epoch-millisecond interval `[start, end)` of the logical day containing
+/// `now_ms` under `boundary`, honouring offset changes at the boundary.
+pub fn logical_day_bounds_ms(now_ms: i64, boundary: DayBoundary) -> Result<(i64, i64), String> {
+    let local = Local
+        .timestamp_millis_opt(now_ms)
+        .single()
+        .ok_or_else(|| "invalid local timestamp".to_string())?;
+    let logical = boundary.logical_day(local.date_naive(), local.time());
+    let next = logical
+        .checked_add_signed(Duration::days(1))
+        .ok_or_else(|| "logical day overflow".to_string())?;
+    let start_time =
+        NaiveTime::from_hms_opt(u32::from(boundary.hour()), u32::from(boundary.minute()), 0)
+            .ok_or_else(|| "invalid boundary time".to_string())?;
+    let resolve = |date: NaiveDate| {
+        Local
+            .from_local_datetime(&date.and_time(start_time))
+            .earliest()
+            .map(|value| value.timestamp_millis())
+            .ok_or_else(|| "logical day boundary unavailable".to_string())
+    };
+    Ok((resolve(logical)?, resolve(next)?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,5 +155,45 @@ mod tests {
         assert_eq!(start_time, NaiveTime::from_hms_opt(4, 30, 0).unwrap());
         assert_eq!(end_date, date(2026, 12, 16));
         assert_eq!(end_time, start_time);
+    }
+    #[test]
+    fn logical_bounds_cover_custom_boundary_window() {
+        let boundary = DayBoundary::from_hhmm(4, 0);
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 16, 3, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp_millis();
+        let (start, end) = logical_day_bounds_ms(now, boundary).unwrap();
+        assert!(start <= now && now < end);
+        let start_local = Local.timestamp_millis_opt(start).single().unwrap();
+        let end_local = Local.timestamp_millis_opt(end).single().unwrap();
+        assert_eq!(
+            (
+                start_local.date_naive(),
+                start_local.hour(),
+                start_local.minute()
+            ),
+            (date(2026, 12, 15), 4, 0)
+        );
+        assert_eq!(
+            (end_local.date_naive(), end_local.hour(), end_local.minute()),
+            (date(2026, 12, 16), 4, 0)
+        );
+        assert_eq!(end - start, 24 * 3_600_000);
+    }
+
+    #[test]
+    fn default_bounds_are_local_midnight_to_midnight() {
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 16, 23, 59, 59)
+            .single()
+            .unwrap()
+            .timestamp_millis();
+        let (start, end) = logical_day_bounds_ms(now, DayBoundary::default()).unwrap();
+        let start_local = Local.timestamp_millis_opt(start).single().unwrap();
+        assert_eq!((start_local.hour(), start_local.minute()), (0, 0));
+        assert_eq!(start_local.date_naive(), date(2026, 12, 16));
+        assert_eq!(end - start, 24 * 3_600_000);
     }
 }
