@@ -10,6 +10,7 @@ pub mod classification_settings;
 pub mod icon_cache;
 pub mod icon_retention;
 pub mod import_batches;
+pub mod input_usage;
 
 pub mod remote_backup_settings;
 pub mod scheduled_backup;
