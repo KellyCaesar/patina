@@ -103,3 +103,56 @@ async fn report_without_sessions_marks_input_coverage_and_conversions() -> Resul
     pool.close().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn today_summary_with_custom_boundary_keeps_early_morning_in_previous_day(
+) -> Result<(), super::Error> {
+    use chrono::Timelike;
+
+    let (_root, pool, queries) = queries().await?;
+    let boundary_minutes = 4 * 60;
+    let early = chrono::Local
+        .with_ymd_and_hms(2026, 12, 16, 2, 30, 0)
+        .single()
+        .unwrap();
+    assert_eq!(early.hour(), 2);
+    let start = early.timestamp_millis();
+    sqlx::query(
+        "INSERT INTO sessions(app_name,exe_name,window_title,start_time,end_time,duration)
+         VALUES('Editor','editor.exe','',?1,?2,600000)",
+    )
+    .bind(start)
+    .bind(start + 600_000)
+    .execute(&pool)
+    .await?;
+    let as_of = chrono::Local
+        .with_ymd_and_hms(2026, 12, 16, 3, 0, 0)
+        .single()
+        .unwrap()
+        .timestamp_millis();
+    let default_summary = queries.load_day_summary_at(as_of, Locale::EnUs).await?;
+    let custom_summary = queries
+        .load_day_summary_with_boundary(as_of, Locale::EnUs, boundary_minutes)
+        .await?;
+    assert!(default_summary
+        .apps
+        .iter()
+        .any(|app| app.key == "editor.exe"));
+    assert!(custom_summary
+        .apps
+        .iter()
+        .any(|app| app.key == "editor.exe"));
+    // Boundaries end at local 00:00 and 04:00 respectively.
+    let default_end = chrono::Local
+        .timestamp_millis_opt(default_summary.day_end_ms)
+        .single()
+        .unwrap();
+    let custom_end = chrono::Local
+        .timestamp_millis_opt(custom_summary.day_end_ms)
+        .single()
+        .unwrap();
+    assert_eq!((default_end.hour(), default_end.minute()), (0, 0));
+    assert_eq!((custom_end.hour(), custom_end.minute()), (4, 0));
+    pool.close().await;
+    Ok(())
+}

@@ -29,8 +29,27 @@ pub async fn load_day_summary_at(
     as_of_ms: i64,
     locale: crate::Locale,
 ) -> Result<DaySummary, String> {
-    let (day_start_ms, day_end_ms) = local_day_range_at(as_of_ms)?;
-    let (yesterday_start_ms, _) = local_day_range_at(day_start_ms - 1)?;
+    load_day_summary_with_boundary(pool, as_of_ms, locale, None).await
+}
+
+/// Build today's summary using an optional custom logical day boundary.
+/// `None` keeps the default local midnight boundary.
+pub async fn load_day_summary_with_boundary(
+    pool: SqlitePool,
+    as_of_ms: i64,
+    locale: crate::Locale,
+    boundary: Option<crate::domain::day_boundary::DayBoundary>,
+) -> Result<DaySummary, String> {
+    let (day_start_ms, day_end_ms) = match boundary {
+        Some(boundary) => crate::domain::day_boundary::logical_day_bounds_ms(as_of_ms, boundary)?,
+        None => local_day_range_at(as_of_ms)?,
+    };
+    let yesterday_start_ms = match boundary {
+        Some(boundary) => {
+            crate::domain::day_boundary::logical_day_bounds_ms(day_start_ms - 1, boundary)?.0
+        }
+        None => local_day_range_at(day_start_ms - 1)?.0,
+    };
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let mapping = load_classification_snapshot(&mut *tx).await?;
     let prefs: Vec<(String, String)> = sqlx::query_as("SELECT key,value FROM settings WHERE key='refresh_interval_secs' OR key GLOB '__category_default_color_assignment::*'")

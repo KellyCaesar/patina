@@ -64,6 +64,24 @@ impl ActivityQueries {
         today::load_day_summary_at(self.pool.clone(), as_of_ms, locale).await
     }
 
+    /// Today's summary under an explicit custom logical day boundary.
+    pub async fn load_day_summary_with_boundary(
+        &self,
+        as_of_ms: i64,
+        locale: Locale,
+        boundary_minutes: u16,
+    ) -> Result<crate::DaySummary, String> {
+        today::load_day_summary_with_boundary(
+            self.pool.clone(),
+            as_of_ms,
+            locale,
+            Some(crate::domain::day_boundary::DayBoundary::from_minutes(
+                boundary_minutes,
+            )),
+        )
+        .await
+    }
+
     pub async fn icons(&self, keys: Vec<String>) -> Result<Vec<(String, Vec<u8>)>, String> {
         today::icons(self.pool.clone(), keys).await
     }
