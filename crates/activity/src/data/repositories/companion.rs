@@ -182,6 +182,28 @@ pub async fn list_wellness_history(
     .await
 }
 
+/// Evaluate pure achievement rules against local history facts, persist progress
+/// and return newly unlocked achievement ids.
+pub async fn evaluate_achievements(
+    pool: &Pool<Sqlite>,
+    facts: &crate::domain::achievements::AchievementFacts,
+    now_ms: i64,
+) -> Result<Vec<&'static str>, sqlx::Error> {
+    let mut newly_unlocked = Vec::new();
+    for def in crate::domain::achievements::ACHIEVEMENTS {
+        let current = crate::domain::achievements::progress(&def, facts);
+        let unlocked_now = current >= def.target;
+        if unlocked_now {
+            if unlock_achievement(pool, def.id, current, now_ms).await? {
+                newly_unlocked.push(def.id);
+            }
+        } else {
+            save_achievement(pool, def.id, current, now_ms).await?;
+        }
+    }
+    Ok(newly_unlocked)
+}
+
 /// Achievement definitions merged with stored progress, in static table order.
 pub async fn load_achievement_progress(
     pool: &Pool<Sqlite>,
@@ -309,6 +331,15 @@ mod tests {
             crate::domain::achievements::ACHIEVEMENTS.len()
         );
         assert!(achievements.iter().all(|row| row.progress <= row.target));
+        let facts = crate::domain::achievements::AchievementFacts {
+            total_keys: 1_000_000,
+            ..Default::default()
+        };
+        let first = evaluate_achievements(&pool, &facts, 10_000).await.unwrap();
+        assert!(first.contains(&"million_keys"));
+        assert!(first.contains(&"first_signal"));
+        let second = evaluate_achievements(&pool, &facts, 20_000).await.unwrap();
+        assert!(second.is_empty(), "unlock happens once");
         let invalid = CompanionPreferences {
             birthday_month: Some(13),
             birthday_day: Some(1),
