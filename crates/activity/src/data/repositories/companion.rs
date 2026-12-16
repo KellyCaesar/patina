@@ -161,6 +161,27 @@ pub async fn save_companion_preferences(
     Ok(())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct WellnessHistoryRow {
+    pub kind: String,
+    pub fired_at_ms: i64,
+    pub day_key: String,
+}
+
+/// Latest wellness reminders first, bounded to `limit` rows.
+pub async fn list_wellness_history(
+    pool: &Pool<Sqlite>,
+    limit: i64,
+) -> Result<Vec<WellnessHistoryRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT kind, fired_at_ms, day_key FROM wellness_history
+         ORDER BY fired_at_ms DESC, id DESC LIMIT ?",
+    )
+    .bind(limit.clamp(1, 200))
+    .fetch_all(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,6 +247,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rituals, 2);
+        let recent = list_wellness_history(&pool, 1).await.unwrap();
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].kind, "eye_rest");
+        assert_eq!(recent[0].fired_at_ms, 50);
+        assert_eq!(list_wellness_history(&pool, 0).await.unwrap().len(), 1);
     }
 
     #[tokio::test]
