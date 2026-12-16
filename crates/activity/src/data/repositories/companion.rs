@@ -236,7 +236,28 @@ pub async fn evaluate_achievements(
     Ok(newly_unlocked)
 }
 
-/// Achievement definitions merged with stored progress, in static table order.
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct RitualHistoryRow {
+    pub day_key: String,
+    pub kind: String,
+    pub triggered_at_ms: i64,
+}
+
+/// Latest ritual triggers first, bounded to `limit` rows.
+pub async fn list_ritual_history(
+    pool: &Pool<Sqlite>,
+    limit: i64,
+) -> Result<Vec<RitualHistoryRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT day_key, kind, triggered_at_ms FROM ritual_history
+         ORDER BY triggered_at_ms DESC, day_key DESC, kind LIMIT ?",
+    )
+    .bind(limit.clamp(1, 200))
+    .fetch_all(pool)
+    .await
+}
+
+/// Achievements are cumulative and intentionally survive time-based cleanup.
 pub async fn load_achievement_progress(
     pool: &Pool<Sqlite>,
 ) -> Result<Vec<crate::domain::views::companion::AchievementProgressView>, sqlx::Error> {
@@ -334,6 +355,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rituals, 2);
+        let recent_rituals = list_ritual_history(&pool, 10).await.unwrap();
+        assert_eq!(recent_rituals.len(), 2);
+        assert_eq!(recent_rituals[0].day_key, "2026-12-17");
         let recent = list_wellness_history(&pool, 1).await.unwrap();
         assert_eq!(recent.len(), 1);
         assert_eq!(recent[0].kind, "eye_rest");
