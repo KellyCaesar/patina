@@ -542,6 +542,16 @@ mod tests {
     }
 
     #[test]
+    fn today_input_request_round_trips() {
+        let message = FromWindow::Request(61, Box::new(WindowRequest::TodayInput));
+        let encoded = serde_json::to_string(&message).unwrap();
+        let decoded: FromWindow = serde_json::from_str(&encoded).unwrap();
+        assert!(
+            matches!(decoded, FromWindow::Request(61, request) if matches!(*request, WindowRequest::TodayInput))
+        );
+    }
+
+    #[test]
     fn companion_status_request_and_reply_round_trip() {
         let message = FromWindow::Request(51, Box::new(WindowRequest::CompanionStatus));
         let encoded = serde_json::to_string(&message).unwrap();
