@@ -124,7 +124,7 @@ mod tests {
 
     #[test]
     fn expiry_and_remaining_follow_the_deadline() {
-        assert!(pause_expired(None, 100));
+        assert!(!pause_expired(None, 100));
         assert!(!pause_expired(Some(200), 100));
         assert!(pause_expired(Some(100), 100));
         assert_eq!(remaining_pause_ms(Some(250), 100), 150);
