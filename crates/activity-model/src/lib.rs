@@ -1,5 +1,6 @@
 //! Pure activity rules and types shared between sampling, persistence and presentation.
 pub use patina_i18n as localization;
+pub mod achievements;
 pub mod activity_read_model;
 pub mod backup;
 pub mod backup_schedule;
