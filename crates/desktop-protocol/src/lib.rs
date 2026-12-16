@@ -424,6 +424,50 @@ mod tests {
     }
 
     #[test]
+    fn companion_protocol_requests_and_replies_round_trip() {
+        for request in [
+            WindowRequest::CompanionPreferences,
+            WindowRequest::SaveCompanionPreferences(
+                model::views::companion::CompanionPreferencesView {
+                    reduced_motion: true,
+                    birthday_month: Some(12),
+                    birthday_day: Some(31),
+                    ..Default::default()
+                },
+            ),
+            WindowRequest::RitualHistory { limit: 20 },
+            WindowRequest::Achievements,
+        ] {
+            let message = FromWindow::Request(11, Box::new(request));
+            let encoded = serde_json::to_string(&message).unwrap();
+            let decoded: FromWindow = serde_json::from_str(&encoded).unwrap();
+            assert!(matches!(decoded, FromWindow::Request(11, _)));
+        }
+        let replies = [
+            Reply::CompanionPreferences(
+                model::views::companion::CompanionPreferencesView::default(),
+            ),
+            Reply::RitualHistory(vec![model::views::companion::RitualRecord {
+                day_key: "2026-12-16".into(),
+                kind: "morning".into(),
+                triggered_at_ms: 10,
+            }]),
+            Reply::Achievements(vec![model::views::companion::AchievementProgressView {
+                id: "first_signal".into(),
+                progress: 1,
+                target: 1,
+                unlocked_at_ms: Some(20),
+            }]),
+        ];
+        for reply in replies {
+            let message = ToWindow::answer(12, Ok(reply));
+            let encoded = serde_json::to_string(&message).unwrap();
+            let decoded: ToWindow = serde_json::from_str(&encoded).unwrap();
+            assert!(matches!(decoded, ToWindow::Answer(12, Ok(_))));
+        }
+    }
+
+    #[test]
     fn version_two_errors_keep_their_category_independent_of_diagnostics() {
         for (frame, error) in [
             (
