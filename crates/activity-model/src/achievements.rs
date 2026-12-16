@@ -56,7 +56,7 @@ const fn cumulative(
 }
 
 /// Initial batch of achievements spanning cumulative, moment, habit and hidden rules.
-pub const ACHIEVEMENTS: [AchievementDef; 12] = [
+pub const ACHIEVEMENTS: [AchievementDef; 10] = [
     cumulative(
         "first_signal",
         "初次回响",
