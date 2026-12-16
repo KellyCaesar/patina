@@ -459,6 +459,32 @@ pub async fn has_input_usage_schema(pool: &Pool<Sqlite>) -> Result<bool, String>
         && indexes.contains("idx_input_usage_exe_minute"))
 }
 
+pub async fn has_companion_tables_schema(pool: &Pool<Sqlite>) -> Result<bool, String> {
+    let achievements = table_columns(pool, "achievement_progress").await?;
+    let rituals = table_columns(pool, "ritual_history").await?;
+    let wellness = table_columns(pool, "wellness_history").await?;
+    let companion = table_columns(pool, "companion_preferences").await?;
+    Ok(["id", "progress", "unlocked_at_ms"]
+        .iter()
+        .all(|column| achievements.contains(*column))
+        && ["day_key", "kind", "triggered_at_ms"]
+            .iter()
+            .all(|column| rituals.contains(*column))
+        && ["id", "kind", "fired_at_ms", "day_key"]
+            .iter()
+            .all(|column| wellness.contains(*column))
+        && [
+            "id",
+            "greetings_enabled",
+            "rituals_enabled",
+            "reduced_motion",
+            "birthday_month",
+            "birthday_day",
+        ]
+        .iter()
+        .all(|column| companion.contains(*column)))
+}
+
 pub(super) async fn has_upgrade_cleanup(pool: &Pool<Sqlite>) -> Result<bool, String> {
     sqlx::query_scalar(
         "SELECT count(*)=3 FROM pragma_table_info('storage_upgrade_cleanup') WHERE
@@ -583,6 +609,11 @@ pub(super) async fn schema_revision_limit(pool: &Pool<Sqlite>) -> Result<usize, 
         + usize::from(
             revision_limit == crate::schema::UPGRADE_CLEANUP_VERSION as usize
                 && has_input_usage_schema(pool).await?,
+        );
+    let revision_limit = revision_limit
+        + usize::from(
+            revision_limit == crate::schema::INPUT_USAGE_VERSION as usize
+                && has_companion_tables_schema(pool).await?,
         );
     Ok(revision_limit)
 }

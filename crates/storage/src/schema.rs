@@ -54,6 +54,36 @@ pub const DOMAIN_FAVICONS_VERSION: i64 = 32;
 pub const TITLE_DICTIONARY_VERSION: i64 = 33;
 pub const UPGRADE_CLEANUP_VERSION: i64 = 34;
 pub const INPUT_USAGE_VERSION: i64 = 35;
+pub const COMPANION_TABLES_VERSION: i64 = 36;
+pub const COMPANION_TABLES_SQL: &str = "
+CREATE TABLE IF NOT EXISTS achievement_progress (
+    id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
+    progress INTEGER NOT NULL DEFAULT 0 CHECK(progress >= 0),
+    unlocked_at_ms INTEGER
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS ritual_history (
+    day_key TEXT NOT NULL CHECK(day_key <> ''),
+    kind TEXT NOT NULL CHECK(kind <> ''),
+    triggered_at_ms INTEGER NOT NULL CHECK(triggered_at_ms >= 0),
+    PRIMARY KEY (day_key, kind)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS wellness_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK(kind <> ''),
+    fired_at_ms INTEGER NOT NULL CHECK(fired_at_ms >= 0),
+    day_key TEXT NOT NULL CHECK(day_key <> '')
+);
+CREATE INDEX IF NOT EXISTS idx_wellness_history_fired ON wellness_history(fired_at_ms);
+CREATE TABLE IF NOT EXISTS companion_preferences (
+    id INTEGER PRIMARY KEY CHECK(id = 1),
+    greetings_enabled INTEGER NOT NULL DEFAULT 1 CHECK(greetings_enabled IN (0, 1)),
+    rituals_enabled INTEGER NOT NULL DEFAULT 1 CHECK(rituals_enabled IN (0, 1)),
+    reduced_motion INTEGER NOT NULL DEFAULT 0 CHECK(reduced_motion IN (0, 1)),
+    birthday_month INTEGER CHECK(birthday_month BETWEEN 1 AND 12),
+    birthday_day INTEGER CHECK(birthday_day BETWEEN 1 AND 31)
+);
+INSERT OR IGNORE INTO companion_preferences(id) VALUES(1);
+";
 pub const INPUT_USAGE_SQL: &str = "
 CREATE TABLE IF NOT EXISTS input_usage (
     minute_start_ms INTEGER NOT NULL CHECK(minute_start_ms >= 0 AND minute_start_ms % 60000 = 0),
@@ -1428,6 +1458,11 @@ pub fn tracker_migrations() -> Vec<Migration> {
             version: INPUT_USAGE_VERSION,
             description: "create_input_usage_tables",
             sql: INPUT_USAGE_SQL,
+        },
+        Migration {
+            version: COMPANION_TABLES_VERSION,
+            description: "create_companion_extension_tables",
+            sql: COMPANION_TABLES_SQL,
         },
     ]
 }

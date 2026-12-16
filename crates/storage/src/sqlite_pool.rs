@@ -12,7 +12,7 @@ pub use bootstrap::{expected_migration_metadata, open_single_connection_sqlite_p
 pub use maintenance::checkpoint_sqlite_pool;
 #[cfg(test)]
 mod widget_retirement_tests;
-const VALIDATED_SCHEMA_MIGRATION_HEAD: i64 = schema::INPUT_USAGE_VERSION;
+const VALIDATED_SCHEMA_MIGRATION_HEAD: i64 = schema::COMPANION_TABLES_VERSION;
 mod activity_read_model_schema;
 pub mod import_schema;
 pub use activity_read_model_schema::has_activity_read_models_schema;
@@ -632,6 +632,7 @@ async fn has_current_schema(pool: &Pool<Sqlite>) -> Result<bool, String> {
     let checks = [
         schema_contracts::has_upgrade_cleanup(pool).await?,
         schema_contracts::has_input_usage_schema(pool).await?,
+        schema_contracts::has_companion_tables_schema(pool).await?,
         schema_contracts::has_domain_favicons(pool).await?,
         schema_contracts::has_title_dictionary(pool).await?,
         schema_contracts::has_csv_activity(pool).await?,
