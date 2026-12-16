@@ -117,7 +117,10 @@ pub(super) async fn save_preferences(
             ("min_session_secs", preferences.min_session_secs),
             ("refresh_interval_secs", preferences.refresh_interval_secs),
             ("window_scale", i64::from(preferences.window_scale)),
-            ("day_start_minutes", i64::from(preferences.day_start_minutes)),
+            (
+                "day_start_minutes",
+                i64::from(preferences.day_start_minutes),
+            ),
             ("tracking_paused", i64::from(preferences.paused)),
             ("title_recording_enabled", i64::from(preferences.titles)),
             ("web_activity_enabled", i64::from(preferences.web.enabled)),
@@ -511,6 +514,9 @@ impl Preferences {
             }
             if old.extensions != next.extensions {
                 host.set_extensions(committed.extensions);
+            }
+            if old.day_start_minutes != next.day_start_minutes {
+                host.set_day_start_minutes(committed.day_start_minutes);
             }
             if old.web != next.web || old.remote != next.remote {
                 live.bridges.apply(&committed);

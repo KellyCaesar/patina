@@ -8,7 +8,7 @@ use sqlx::SqlitePool;
 use std::{
     path::Path,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU16, Ordering},
         Arc,
     },
 };
@@ -45,6 +45,7 @@ struct State {
     titles: TitleRecordingRuntimeState,
     projection: TrackingRuntimeSnapshotState,
     extensions: tokio::sync::watch::Sender<ExtensionSettings>,
+    day_start_minutes: AtomicU16,
     stopped: AtomicBool,
     changed: Box<dyn Fn() + Send + Sync>,
     power_tasks: std::sync::Mutex<Option<PowerEvents>>,
@@ -60,6 +61,7 @@ impl RecordingSignals {
             titles: Default::default(),
             projection: Default::default(),
             extensions: tokio::sync::watch::channel(ExtensionSettings::default()).0,
+            day_start_minutes: AtomicU16::new(0),
             stopped: AtomicBool::new(false),
             changed: Box::new(changed),
             power_tasks: std::sync::Mutex::new(Some(PowerEvents::default())),
@@ -77,6 +79,15 @@ impl RecordingSignals {
     }
     pub(crate) fn extensions(&self) -> ExtensionSettings {
         *self.0.extensions.borrow()
+    }
+    pub fn set_day_start_minutes(&self, minutes: u16) {
+        self.0.day_start_minutes.store(
+            minutes.min(crate::domain::day_boundary::MAX_DAY_START_MINUTES),
+            Ordering::Release,
+        );
+    }
+    pub(crate) fn day_start_minutes(&self) -> u16 {
+        self.0.day_start_minutes.load(Ordering::Acquire)
     }
     pub(crate) fn tracking_paused(&self) -> bool {
         self.0

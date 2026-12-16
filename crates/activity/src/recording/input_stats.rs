@@ -1,6 +1,6 @@
 use super::desktop::RecordingSignals;
 use crate::data::repositories::input_usage::persist_batch;
-use crate::domain::input_usage::{effective_flags, local_day_key, InputFlush};
+use crate::domain::input_usage::{effective_flags, local_day_key_at, InputFlush};
 use crate::domain::settings::ExtensionSettings;
 use crate::platform::windows::input_raw::{InputSampler, InputSink, InputTarget};
 use sqlx::SqlitePool;
@@ -26,7 +26,12 @@ impl InputSink for HostInputSink {
         let exe_name = self.host.input_session_exe()?;
         Some(InputTarget {
             exe_name,
-            day_key: local_day_key(now_ms),
+            day_key: local_day_key_at(
+                now_ms,
+                crate::domain::day_boundary::DayBoundary::from_minutes(
+                    self.host.day_start_minutes(),
+                ),
+            ),
             flags,
         })
     }
