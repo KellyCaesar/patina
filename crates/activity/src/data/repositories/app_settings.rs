@@ -148,6 +148,10 @@ fn is_allowed_app_setting_key(key: &str) -> bool {
             | "remote_status_bridge_url"
             | "remote_status_bridge_token"
             | "remote_status_bridge_machine_id"
+            | "input_tracking_enabled"
+            | "input_key_details_enabled"
+            | "input_shortcuts_enabled"
+            | "companion_mode_enabled"
     )
 }
 

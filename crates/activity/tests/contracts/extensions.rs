@@ -35,12 +35,12 @@ async fn extension_preferences_default_off_and_round_trip_through_storage(
             .fetch_all(&reopened)
             .await?;
     stored_keys.sort();
+    // Unchanged switches keep their default-off representation and are omitted.
     assert_eq!(
         stored_keys,
         [
             "companion_mode_enabled",
             "input_key_details_enabled",
-            "input_shortcuts_enabled",
             "input_tracking_enabled"
         ]
     );
