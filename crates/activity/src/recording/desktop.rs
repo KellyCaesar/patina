@@ -45,6 +45,7 @@ struct State {
     titles: TitleRecordingRuntimeState,
     projection: TrackingRuntimeSnapshotState,
     extensions: tokio::sync::watch::Sender<ExtensionSettings>,
+    pause_deadline: tokio::sync::watch::Sender<i64>,
     day_start_minutes: AtomicU16,
     stopped: AtomicBool,
     changed: Box<dyn Fn() + Send + Sync>,
@@ -61,6 +62,7 @@ impl RecordingSignals {
             titles: Default::default(),
             projection: Default::default(),
             extensions: tokio::sync::watch::channel(ExtensionSettings::default()).0,
+            pause_deadline: tokio::sync::watch::channel(0).0,
             day_start_minutes: AtomicU16::new(0),
             stopped: AtomicBool::new(false),
             changed: Box::new(changed),
@@ -79,6 +81,18 @@ impl RecordingSignals {
     }
     pub(crate) fn extensions(&self) -> ExtensionSettings {
         *self.0.extensions.borrow()
+    }
+    /// Publish the absolute timed-pause deadline in epoch milliseconds; 0 means none.
+    pub fn set_pause_deadline(&self, deadline_ms: i64) {
+        let deadline_ms = deadline_ms.max(0);
+        self.0.pause_deadline.send_if_modified(|current| {
+            let changed = *current != deadline_ms;
+            *current = deadline_ms;
+            changed
+        });
+    }
+    pub(crate) fn subscribe_pause_deadline(&self) -> tokio::sync::watch::Receiver<i64> {
+        self.0.pause_deadline.subscribe()
     }
     pub fn set_day_start_minutes(&self, minutes: u16) {
         self.0.day_start_minutes.store(
@@ -199,6 +213,13 @@ impl<'runtime> Recorder<'runtime> {
         platform::windows::audio::start_signal_source(runtime.handle(), host.pause().subscribe());
         platform::windows::media::start_signal_source(runtime.handle(), host.pause().subscribe());
         let health = Arc::new(RuntimeHealthState::default());
+        let control = RecordingControl {
+            runtime: runtime.handle().clone(),
+            pool: pool.clone(),
+            host: host.clone(),
+            health: health.clone(),
+            data: data.clone(),
+        };
         let tasks = vec![
             runtime.spawn(observe_recorder_task(
                 "tracking",
@@ -210,22 +231,17 @@ impl<'runtime> Recorder<'runtime> {
                 host.clone(),
                 tracking::watchdog::watch(host.clone(), health.clone(), data.clone()),
             )),
+            runtime.spawn(observe_recorder_task(
+                "pause_deadline",
+                host.clone(),
+                watch_pause_deadline(control.clone()),
+            )),
         ];
-        let input_stats = input_stats::start(
-            runtime,
-            pool.clone(),
-            host.clone(),
-            host.subscribe_extensions(),
-        );
+        let input_stats =
+            input_stats::start(runtime, pool, host.clone(), host.subscribe_extensions());
         Ok(Self {
             runtime,
-            control: RecordingControl {
-                runtime: runtime.handle().clone(),
-                pool,
-                host,
-                health,
-                data,
-            },
+            control,
             tasks: std::cell::Cell::new(tasks),
             input_stats: std::cell::Cell::new(Some(input_stats)),
         })
@@ -341,6 +357,85 @@ impl RecordingControl {
             tracking::runtime::handle_power_lifecycle_event(host, data.as_ref()).await
         }, &self.runtime);
     }
+}
+
+async fn watch_pause_deadline(control: RecordingControl) -> Result<(), String> {
+    let mut deadlines = control.host.subscribe_pause_deadline();
+    loop {
+        let deadline = *deadlines.borrow_and_update();
+        if deadline <= 0 {
+            if deadlines.changed().await.is_err() {
+                return Ok(());
+            }
+            continue;
+        }
+        let now = platform::clock::unix_timestamp_millis_i64();
+        if deadline <= now {
+            resume_expired_pause(&control, deadline).await?;
+            if *deadlines.borrow() == deadline {
+                let _ = deadlines.changed().await;
+            }
+            continue;
+        }
+        let wait = std::time::Duration::from_millis((deadline - now) as u64);
+        tokio::select! {
+            changed = deadlines.changed() => {
+                if changed.is_err() {
+                    return Ok(());
+                }
+            }
+            _ = tokio::time::sleep(wait) => {}
+        }
+    }
+}
+
+async fn resume_expired_pause(control: &RecordingControl, deadline: i64) -> Result<(), String> {
+    let _guard = control.host.projection().transition.lock().await;
+    if control
+        .host
+        .0
+        .power_tasks
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .is_none()
+    {
+        return Err("recorder has stopped".into());
+    }
+    let (paused, stored): (Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT (SELECT value FROM settings WHERE key='tracking_paused'),
+                (SELECT value FROM settings WHERE key='tracking_pause_until_ms')",
+    )
+    .fetch_one(&control.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    let current = stored.and_then(|raw| raw.parse::<i64>().ok()).unwrap_or(0);
+    if paused.as_deref() != Some("1") || current != deadline {
+        control.host.set_pause_deadline(0);
+        return Ok(());
+    }
+    commit_app_setting_mutations(
+        &control.pool,
+        &[
+            AppSettingMutation {
+                key: "tracking_paused".into(),
+                value: "0".into(),
+            },
+            AppSettingMutation {
+                key: "tracking_pause_until_ms".into(),
+                value: "0".into(),
+            },
+        ],
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let now = platform::clock::unix_timestamp_millis_i64();
+    control.host.pause().set_after_write(false, now);
+    control.host.set_pause_deadline(0);
+    control.host.titles().clear_browser_title();
+    control.host.titles().clear_anonymous_web();
+    control.host.projection().note_tracking_policy_change();
+    control.host.notify();
+    Ok(())
 }
 
 async fn observe_recorder_task(

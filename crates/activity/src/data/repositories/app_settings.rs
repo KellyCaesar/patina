@@ -133,6 +133,7 @@ fn is_allowed_app_setting_key(key: &str) -> bool {
             | "theme_mode"
             | "window_scale"
             | "day_start_minutes"
+            | "tracking_pause_until_ms"
             | "language"
             | "hourly_activity_chart_mode"
             | "history_timeline_mode"

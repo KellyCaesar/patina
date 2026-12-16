@@ -276,6 +276,11 @@ pub fn launch(
     });
     signals.set_extensions(initial.extensions);
     signals.set_day_start_minutes(initial.day_start_minutes);
+    signals.set_pause_deadline(if initial.paused {
+        initial.pause_until_ms
+    } else {
+        0
+    });
     let recorder = Recorder::start(runtime, pool.clone(), signals.clone())?;
     let recording = recorder.control();
     let bridges = Arc::new(ActivityBridges::new(pool.clone(), signals.clone()));

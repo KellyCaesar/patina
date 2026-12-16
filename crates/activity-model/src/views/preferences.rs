@@ -82,6 +82,9 @@ impl Theme {
 pub fn zero_day_start(minutes: &u16) -> bool {
     *minutes == 0
 }
+pub fn is_zero_i64(value: &i64) -> bool {
+    *value == 0
+}
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct AppPreferences {
@@ -99,6 +102,9 @@ pub struct AppPreferences {
     #[serde(rename = "refresh")]
     pub refresh_interval_secs: i64,
     pub paused: bool,
+    /// Optional auto-resume deadline while paused; 0 means no deadline.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub pause_until_ms: i64,
     pub titles: bool,
     pub locale: crate::localization::Locale,
     pub theme: Theme,
@@ -132,6 +138,7 @@ impl AppPreferences {
                 || (!self.remote.token.trim().is_empty() && self.remote_endpoint_valid()))
             && (60..=300).contains(&self.timeline_merge_gap_secs)
             && self.day_start_minutes <= crate::day_boundary::MAX_DAY_START_MINUTES
+            && self.pause_until_ms >= 0
             && self.timeline_merge_gap_secs % 60 == 0
             && (300..=1800).contains(&self.idle_timeout_secs)
             && self.idle_timeout_secs % 60 == 0

@@ -23,7 +23,7 @@ async fn load_preferences_in_tx(
          'tracking_paused','title_recording_enabled','language','theme_mode','window_scale','color_scheme_light','color_scheme_dark',
          'show_tray_icon','close_behavior','launch_at_login','start_minimized','web_activity_enabled','web_activity_port','web_activity_token',
          'remote_status_bridge_enabled','remote_status_bridge_url','remote_status_bridge_token','remote_status_bridge_machine_id',
-         'input_tracking_enabled','input_key_details_enabled','input_shortcuts_enabled','companion_mode_enabled','day_start_minutes')",
+         'input_tracking_enabled','input_key_details_enabled','input_shortcuts_enabled','companion_mode_enabled','day_start_minutes','tracking_pause_until_ms')",
     )
     .fetch_all(&mut **tx)
     .await
@@ -88,6 +88,17 @@ async fn load_preferences_in_tx(
         paused: values
             .get("tracking_paused")
             .is_some_and(|s| crate::domain::settings::parse_boolean_setting(s, false)),
+        pause_until_ms: if values
+            .get("tracking_paused")
+            .is_some_and(|s| crate::domain::settings::parse_boolean_setting(s, false))
+        {
+            value("tracking_pause_until_ms")
+                .and_then(|raw| raw.parse::<i64>().ok())
+                .filter(|ms| *ms > 0)
+                .unwrap_or(0)
+        } else {
+            0
+        },
         titles: values
             .get("title_recording_enabled")
             .is_none_or(|s| crate::domain::settings::parse_boolean_setting(s, true)),
@@ -107,6 +118,11 @@ pub(super) async fn save_preferences(
     if !edited.valid() {
         return Err("invalid settings".into());
     }
+    let mut edited_owned = edited.clone();
+    if !edited_owned.paused {
+        edited_owned.pause_until_ms = 0;
+    }
+    let edited = &edited_owned;
     let integer_fields = |preferences: &AppPreferences| {
         [
             (
@@ -122,6 +138,7 @@ pub(super) async fn save_preferences(
                 i64::from(preferences.day_start_minutes),
             ),
             ("tracking_paused", i64::from(preferences.paused)),
+            ("tracking_pause_until_ms", preferences.pause_until_ms),
             ("title_recording_enabled", i64::from(preferences.titles)),
             ("web_activity_enabled", i64::from(preferences.web.enabled)),
             ("web_activity_port", i64::from(preferences.web.port)),
@@ -509,6 +526,11 @@ impl Preferences {
                     crate::platform::clock::unix_timestamp_millis_i64(),
                 );
             }
+            host.set_pause_deadline(if committed.paused {
+                committed.pause_until_ms
+            } else {
+                0
+            });
             if old.titles != next.titles {
                 host.titles().set_enabled(next.titles);
             }

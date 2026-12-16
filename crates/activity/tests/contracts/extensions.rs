@@ -73,3 +73,39 @@ fn legacy_preferences_without_extensions_still_deserialize() {
     let preferences: AppPreferences = serde_json::from_value(payload).unwrap();
     assert_eq!(preferences.extensions, ExtensionSettings::default());
 }
+
+#[tokio::test]
+async fn timed_pause_deadline_round_trips_and_clears_when_resumed() -> Result<(), super::Error> {
+    use patina_activity::{Locale, Preferences};
+
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("timed-pause.db");
+    let pool = patina_activity::open_database(&path).await?;
+    let service = Preferences::new(pool.clone(), Locale::EnUs);
+    let original = service.preferences().await?;
+    assert_eq!(original.pause_until_ms, 0);
+
+    let mut paused = original.clone();
+    paused.paused = true;
+    paused.pause_until_ms = 1_900_000_000_000;
+    service.save_preferences(original, paused.clone()).await?;
+    assert_eq!(
+        service.preferences().await?.pause_until_ms,
+        1_900_000_000_000
+    );
+
+    let mut resumed = paused.clone();
+    resumed.paused = false;
+    // A stale deadline is ignored once tracking is resumed manually.
+    service.save_preferences(paused, resumed).await?;
+    let restored = service.preferences().await?;
+    assert!(!restored.paused);
+    assert_eq!(restored.pause_until_ms, 0);
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key='tracking_pause_until_ms'")
+            .fetch_optional(&pool)
+            .await?;
+    assert_eq!(stored.as_deref(), Some("0"));
+    pool.close().await;
+    Ok(())
+}
