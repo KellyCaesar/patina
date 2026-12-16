@@ -3,6 +3,8 @@
 //! Timers consume elapsed deltas supplied by the host clock. Reminders are
 //! one-shot per condition and reset only after a qualifying break or day.
 
+use serde::{Deserialize, Serialize};
+
 pub const SEDENTARY_MINUTES: i64 = 50;
 pub const SEDENTARY_AWAY_RESET_MINUTES: i64 = 5;
 pub const EYE_REST_MINUTES: i64 = 20;
@@ -10,7 +12,8 @@ pub const EYE_REST_SECONDS: i64 = 20;
 pub const NIGHT_MINUTE_OF_DAY: u32 = 30;
 pub const QUOTA_WARNING_PERCENT: i64 = 80;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct WellnessSettings {
     pub sedentary_enabled: bool,
     pub eye_rest_enabled: bool,
@@ -32,6 +35,14 @@ impl Default for WellnessSettings {
 }
 
 impl WellnessSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn is_valid(&self) -> bool {
+        (15..=240).contains(&self.sedentary_minutes) && self.night_minute_of_day <= 1439
+    }
+
     pub fn normalized(mut self) -> Self {
         self.sedentary_minutes = self.sedentary_minutes.clamp(15, 240);
         self.night_minute_of_day = self.night_minute_of_day.min(1439);

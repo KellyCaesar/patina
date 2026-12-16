@@ -109,3 +109,50 @@ async fn timed_pause_deadline_round_trips_and_clears_when_resumed() -> Result<()
     pool.close().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn wellness_preferences_round_trip_and_reject_out_of_range() -> Result<(), super::Error> {
+    use patina_activity::{Locale, Preferences};
+    use patina_activity_model::wellness::WellnessSettings;
+
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("wellness.db");
+    let pool = patina_activity::open_database(&path).await?;
+    let service = Preferences::new(pool.clone(), Locale::EnUs);
+    let original = service.preferences().await?;
+    assert_eq!(original.wellness, WellnessSettings::default());
+    assert!(!original.wellness.sedentary_enabled);
+
+    let mut draft = original.clone();
+    draft.wellness = WellnessSettings {
+        sedentary_enabled: true,
+        eye_rest_enabled: true,
+        late_night_enabled: false,
+        sedentary_minutes: 60,
+        night_minute_of_day: 90,
+    };
+    service
+        .save_preferences(original.clone(), draft.clone())
+        .await?;
+    assert_eq!(service.preferences().await?.wellness, draft.wellness);
+
+    let mut invalid = draft.clone();
+    invalid.wellness.sedentary_minutes = 5;
+    let error = service
+        .save_preferences(draft.clone(), invalid)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, patina_activity::ActivityError::Rejected(_))
+            || error.to_string().contains("invalid")
+    );
+    pool.close().await;
+
+    let reopened = patina_activity::open_database(&path).await?;
+    let restored = Preferences::new(reopened.clone(), Locale::EnUs)
+        .preferences()
+        .await?;
+    assert_eq!(restored.wellness, draft.wellness);
+    reopened.close().await;
+    Ok(())
+}

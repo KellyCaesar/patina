@@ -1,3 +1,5 @@
+#![allow(dead_code)] // used by tests until the recording host wires the scheduler
+
 //! Wellness reminder scheduler bridging pure timers, notification gating and
 //! history persistence.
 

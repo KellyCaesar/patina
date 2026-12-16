@@ -118,6 +118,11 @@ pub struct AppPreferences {
         skip_serializing_if = "crate::settings::ExtensionSettings::is_default"
     )]
     pub extensions: crate::settings::ExtensionSettings,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::wellness::WellnessSettings::is_default"
+    )]
+    pub wellness: crate::wellness::WellnessSettings,
 }
 impl AppPreferences {
     pub const MIN_SCALE: u16 = 50;
@@ -139,6 +144,7 @@ impl AppPreferences {
             && (60..=300).contains(&self.timeline_merge_gap_secs)
             && self.day_start_minutes <= crate::day_boundary::MAX_DAY_START_MINUTES
             && self.pause_until_ms >= 0
+            && self.wellness.is_valid()
             && self.timeline_merge_gap_secs % 60 == 0
             && (300..=1800).contains(&self.idle_timeout_secs)
             && self.idle_timeout_secs % 60 == 0

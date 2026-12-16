@@ -23,7 +23,8 @@ async fn load_preferences_in_tx(
          'tracking_paused','title_recording_enabled','language','theme_mode','window_scale','color_scheme_light','color_scheme_dark',
          'show_tray_icon','close_behavior','launch_at_login','start_minimized','web_activity_enabled','web_activity_port','web_activity_token',
          'remote_status_bridge_enabled','remote_status_bridge_url','remote_status_bridge_token','remote_status_bridge_machine_id',
-         'input_tracking_enabled','input_key_details_enabled','input_shortcuts_enabled','companion_mode_enabled','day_start_minutes','tracking_pause_until_ms')",
+         'input_tracking_enabled','input_key_details_enabled','input_shortcuts_enabled','companion_mode_enabled','day_start_minutes','tracking_pause_until_ms',
+         'wellness_sedentary_enabled','wellness_eye_rest_enabled','wellness_late_night_enabled','wellness_sedentary_minutes','wellness_night_minute_of_day')",
     )
     .fetch_all(&mut **tx)
     .await
@@ -108,6 +109,22 @@ async fn load_preferences_in_tx(
             value(crate::domain::settings::INPUT_SHORTCUTS_ENABLED_KEY),
             value(crate::domain::settings::COMPANION_MODE_ENABLED_KEY),
         ),
+        wellness: crate::domain::wellness::WellnessSettings {
+            sedentary_enabled: value("wellness_sedentary_enabled")
+                .is_some_and(|raw| crate::domain::settings::parse_boolean_setting(raw, false)),
+            eye_rest_enabled: value("wellness_eye_rest_enabled")
+                .is_some_and(|raw| crate::domain::settings::parse_boolean_setting(raw, false)),
+            late_night_enabled: value("wellness_late_night_enabled")
+                .is_some_and(|raw| crate::domain::settings::parse_boolean_setting(raw, false)),
+            sedentary_minutes: value("wellness_sedentary_minutes")
+                .and_then(|raw| raw.parse::<i64>().ok())
+                .filter(|minutes| (15..=240).contains(minutes))
+                .unwrap_or(crate::domain::wellness::SEDENTARY_MINUTES),
+            night_minute_of_day: value("wellness_night_minute_of_day")
+                .and_then(|raw| raw.parse::<u32>().ok())
+                .filter(|minute| *minute <= 1439)
+                .unwrap_or(crate::domain::wellness::NIGHT_MINUTE_OF_DAY),
+        },
     })
 }
 pub(super) async fn save_preferences(
@@ -173,6 +190,26 @@ pub(super) async fn save_preferences(
             (
                 crate::domain::settings::COMPANION_MODE_ENABLED_KEY,
                 i64::from(preferences.extensions.companion_mode),
+            ),
+            (
+                "wellness_sedentary_enabled",
+                i64::from(preferences.wellness.sedentary_enabled),
+            ),
+            (
+                "wellness_eye_rest_enabled",
+                i64::from(preferences.wellness.eye_rest_enabled),
+            ),
+            (
+                "wellness_late_night_enabled",
+                i64::from(preferences.wellness.late_night_enabled),
+            ),
+            (
+                "wellness_sedentary_minutes",
+                preferences.wellness.sedentary_minutes,
+            ),
+            (
+                "wellness_night_minute_of_day",
+                i64::from(preferences.wellness.night_minute_of_day),
             ),
         ]
     };
