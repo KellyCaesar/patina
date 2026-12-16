@@ -107,6 +107,7 @@ impl Dispatch {
             | WindowRequest::Achievements
             | WindowRequest::CompanionPreferences
             | WindowRequest::SaveCompanionPreferences(_)
+            | WindowRequest::RitualHistory { .. }
             | WindowRequest::Icons(_)
             | WindowRequest::Edit(..) => Self::Parallel,
         }
@@ -356,6 +357,11 @@ impl DesktopRequests {
                     .await?;
                 Reply::Done
             }
+            WindowRequest::RitualHistory { limit } => Reply::RitualHistory(
+                self.queries
+                    .run(|q| async move { q.ritual_history(limit).await })
+                    .await?,
+            ),
             WindowRequest::TitleUsage(range) => {
                 let last = self.recording.last_successful_sample_ms();
                 Reply::TitleUsage(

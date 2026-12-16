@@ -90,6 +90,15 @@ impl ActivityQueries {
             .await
     }
 
+    pub async fn ritual_history(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<crate::domain::views::companion::RitualRecord>, String> {
+        crate::data::repositories::companion::load_ritual_records(&self.pool, limit)
+            .await
+            .map_err(|error| format!("load ritual history: {error}"))
+    }
+
     pub async fn companion_preferences(
         &self,
     ) -> Result<crate::domain::views::companion::CompanionPreferencesView, String> {

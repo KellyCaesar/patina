@@ -88,6 +88,9 @@ pub enum WindowRequest {
     Achievements,
     CompanionPreferences,
     SaveCompanionPreferences(model::views::companion::CompanionPreferencesView),
+    RitualHistory {
+        limit: i64,
+    },
     TitleUsage(model::DataRange),
     TitleIntervals {
         range: model::DataRange,
@@ -171,6 +174,7 @@ pub enum Reply {
     WellnessHistory(Vec<model::views::companion::WellnessRecord>),
     Achievements(Vec<model::views::companion::AchievementProgressView>),
     CompanionPreferences(model::views::companion::CompanionPreferencesView),
+    RitualHistory(Vec<model::views::companion::RitualRecord>),
     Icons(Vec<(String, String)>),
     Tools(ToolList),
     Stopping(Vec<String>),
@@ -245,6 +249,7 @@ reply_types! {
     WellnessHistory(Vec<model::views::companion::WellnessRecord>),
     Achievements(Vec<model::views::companion::AchievementProgressView>),
     CompanionPreferences(model::views::companion::CompanionPreferencesView),
+    RitualHistory(Vec<model::views::companion::RitualRecord>),
     Icons(Vec<(String,String)>), Tools(ToolList), Stopping(Vec<String>), Shortcuts(Vec<model::Shortcut>),
     Installed(tools::Installed), Notices(Vec<tools::Notice>), NoticePreferences(model::NoticePreferences),
     Panel(Vec<tools::Control>), Preview(tools::Preview),

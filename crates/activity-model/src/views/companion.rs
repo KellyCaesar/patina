@@ -33,6 +33,14 @@ pub struct AchievementProgressView {
     pub unlocked_at_ms: Option<i64>,
 }
 
+/// One recorded ritual trigger shown in companion history.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RitualRecord {
+    pub day_key: String,
+    pub kind: String,
+    pub triggered_at_ms: i64,
+}
+
 /// One recorded wellness reminder shown in reminder history.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WellnessRecord {

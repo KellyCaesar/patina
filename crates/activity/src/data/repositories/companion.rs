@@ -109,6 +109,22 @@ impl Default for CompanionPreferences {
     }
 }
 
+/// Latest ritual triggers as protocol-facing records.
+pub async fn load_ritual_records(
+    pool: &Pool<Sqlite>,
+    limit: i64,
+) -> Result<Vec<crate::domain::views::companion::RitualRecord>, sqlx::Error> {
+    Ok(list_ritual_history(pool, limit)
+        .await?
+        .into_iter()
+        .map(|row| crate::domain::views::companion::RitualRecord {
+            day_key: row.day_key,
+            kind: row.kind,
+            triggered_at_ms: row.triggered_at_ms,
+        })
+        .collect())
+}
+
 /// Companion preferences as protocol-facing view records.
 pub async fn load_companion_preferences_view(
     pool: &Pool<Sqlite>,
