@@ -309,7 +309,6 @@ pub async fn load_wellness_records(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlx::Executor;
 
     async fn pool() -> Pool<Sqlite> {
         let pool = Pool::<Sqlite>::connect("sqlite::memory:").await.unwrap();

@@ -1,4 +1,4 @@
-use super::{analysis, history, recent, today};
+use super::{analysis, history, recent, report, today};
 use crate::platform::title_aliases::{AliasMap, AliasProvider, LocalTitleAliases};
 use crate::{platform::clock::unix_timestamp_millis_i64, Locale};
 use sqlx::SqlitePool;
@@ -140,6 +140,14 @@ impl ActivityQueries {
         crate::data::repositories::input_usage::load_summary(&self.pool, start_ms, end_ms)
             .await
             .map_err(|error| format!("load input statistics: {error}"))
+    }
+
+    pub async fn report(
+        &self,
+        period: crate::domain::report::ReportPeriod,
+        locale: Locale,
+    ) -> Result<crate::domain::views::report::ReportView, String> {
+        report::load(self, period, locale).await
     }
 
     pub async fn trends(

@@ -108,6 +108,7 @@ impl Dispatch {
             | WindowRequest::CompanionPreferences
             | WindowRequest::SaveCompanionPreferences(_)
             | WindowRequest::RitualHistory { .. }
+            | WindowRequest::Report(_)
             | WindowRequest::Icons(_)
             | WindowRequest::Edit(..) => Self::Parallel,
         }
@@ -360,6 +361,11 @@ impl DesktopRequests {
             WindowRequest::RitualHistory { limit } => Reply::RitualHistory(
                 self.queries
                     .run(|q| async move { q.ritual_history(limit).await })
+                    .await?,
+            ),
+            WindowRequest::Report(period) => Reply::Report(
+                self.queries
+                    .run(|q| async move { q.report(period, locale).await })
                     .await?,
             ),
             WindowRequest::TitleUsage(range) => {

@@ -91,6 +91,7 @@ pub enum WindowRequest {
     RitualHistory {
         limit: i64,
     },
+    Report(model::report::ReportPeriod),
     TitleUsage(model::DataRange),
     TitleIntervals {
         range: model::DataRange,
@@ -175,6 +176,7 @@ pub enum Reply {
     Achievements(Vec<model::views::companion::AchievementProgressView>),
     CompanionPreferences(model::views::companion::CompanionPreferencesView),
     RitualHistory(Vec<model::views::companion::RitualRecord>),
+    Report(model::views::report::ReportView),
     Icons(Vec<(String, String)>),
     Tools(ToolList),
     Stopping(Vec<String>),
@@ -506,6 +508,35 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         assert!(!delivered);
     }
+    #[test]
+    fn report_request_and_reply_round_trip() {
+        let period = model::report::ReportPeriod::Month(2026, 12);
+        let message = FromWindow::Request(31, Box::new(WindowRequest::Report(period)));
+        let encoded = serde_json::to_string(&message).unwrap();
+        let decoded: FromWindow = serde_json::from_str(&encoded).unwrap();
+        assert!(
+            matches!(decoded, FromWindow::Request(31, request) if matches!(*request, WindowRequest::Report(p) if p == period))
+        );
+        let report = model::views::report::assemble_report(
+            model::report::ReportKind::Monthly,
+            period,
+            0,
+            1_000,
+            vec![model::views::report::ReportDay {
+                start_ms: 0,
+                total_ms: 1_000,
+            }],
+            Vec::new(),
+            model::views::input_stats::InputStatsSummary::default(),
+        );
+        let reply = ToWindow::answer(32, Ok(Reply::Report(report.clone())));
+        let encoded = serde_json::to_string(&reply).unwrap();
+        let decoded: ToWindow = serde_json::from_str(&encoded).unwrap();
+        assert!(
+            matches!(&decoded, ToWindow::Answer(32, Ok(boxed)) if matches!(&**boxed, Reply::Report(value) if value == &report))
+        );
+    }
+
     #[test]
     fn typed_response_round_trips_over_an_operating_system_pipe() {
         let (input, output) = std::io::pipe().unwrap();

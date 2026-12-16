@@ -10,6 +10,7 @@ pub(crate) mod maintenance;
 pub(crate) mod preferences;
 pub(crate) mod queries;
 pub(crate) mod recent;
+pub(crate) mod report;
 pub(crate) mod services;
 pub(crate) mod storage;
 mod timeline;
