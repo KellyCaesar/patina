@@ -11,6 +11,18 @@ use serde::{Deserialize, Serialize};
 pub const ANNUAL_REVIEW_OPEN_MONTH: u32 = 12;
 pub const ANNUAL_REVIEW_OPEN_DAY: u32 = 15;
 pub const ANNUAL_CARD_COUNT: usize = 9;
+/// Stable theme keys of the nine annual review cards, in display order.
+pub const ANNUAL_CARD_IDS: [&str; ANNUAL_CARD_COUNT] = [
+    "cover",
+    "highlights",
+    "usage-time",
+    "top-apps",
+    "busiest-day",
+    "rhythm",
+    "keyboard",
+    "mouse",
+    "summary",
+];
 pub const KEYS_PER_BOOK_PAGE: i64 = 500;
 pub const TRACK_LAP_METRES: f64 = 400.0;
 pub const SCROLL_METRES_PER_TICK: f64 = 0.04;
@@ -232,6 +244,8 @@ mod tests {
             ReportPeriod::Year(2026)
         );
         assert_eq!(ANNUAL_CARD_COUNT, 9);
+        assert_eq!(ANNUAL_CARD_IDS.len(), ANNUAL_CARD_COUNT);
+        assert!(ANNUAL_CARD_IDS.iter().all(|id| !id.is_empty()));
     }
 
     #[test]
