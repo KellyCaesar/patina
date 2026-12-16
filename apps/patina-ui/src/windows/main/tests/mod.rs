@@ -232,6 +232,7 @@ fn preferences() -> AppPreferences {
         min_session_secs: 0,
         refresh_interval_secs: 1,
         paused: false,
+        pause_until_ms: 0,
         titles: false,
         locale: patina_i18n::Locale::EnUs,
         theme: Theme::System,
@@ -239,6 +240,7 @@ fn preferences() -> AppPreferences {
         day_start_minutes: 0,
         schemes: Default::default(),
         extensions: Default::default(),
+        wellness: Default::default(),
     }
 }
 
