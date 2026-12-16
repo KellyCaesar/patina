@@ -88,6 +88,79 @@ pub async fn record_wellness(
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompanionPreferences {
+    pub greetings_enabled: bool,
+    pub rituals_enabled: bool,
+    pub reduced_motion: bool,
+    pub birthday_month: Option<u8>,
+    pub birthday_day: Option<u8>,
+}
+
+impl Default for CompanionPreferences {
+    fn default() -> Self {
+        Self {
+            greetings_enabled: true,
+            rituals_enabled: true,
+            reduced_motion: false,
+            birthday_month: None,
+            birthday_day: None,
+        }
+    }
+}
+
+pub async fn load_companion_preferences(
+    pool: &Pool<Sqlite>,
+) -> Result<CompanionPreferences, sqlx::Error> {
+    let row: Option<(i64, i64, i64, Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT greetings_enabled, rituals_enabled, reduced_motion, birthday_month, birthday_day
+         FROM companion_preferences WHERE id = 1",
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map_or_else(
+        CompanionPreferences::default,
+        |(greetings, rituals, motion, month, day)| CompanionPreferences {
+            greetings_enabled: greetings != 0,
+            rituals_enabled: rituals != 0,
+            reduced_motion: motion != 0,
+            birthday_month: month.and_then(|value| u8::try_from(value).ok()),
+            birthday_day: day.and_then(|value| u8::try_from(value).ok()),
+        },
+    ))
+}
+
+pub async fn save_companion_preferences(
+    pool: &Pool<Sqlite>,
+    preferences: CompanionPreferences,
+) -> Result<(), String> {
+    if let (Some(month), Some(day)) = (preferences.birthday_month, preferences.birthday_day) {
+        if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+            return Err("invalid birthday date".into());
+        }
+    }
+    sqlx::query(
+        "INSERT INTO companion_preferences(
+           id, greetings_enabled, rituals_enabled, reduced_motion, birthday_month, birthday_day
+         ) VALUES (1, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           greetings_enabled = excluded.greetings_enabled,
+           rituals_enabled = excluded.rituals_enabled,
+           reduced_motion = excluded.reduced_motion,
+           birthday_month = excluded.birthday_month,
+           birthday_day = excluded.birthday_day",
+    )
+    .bind(i64::from(preferences.greetings_enabled))
+    .bind(i64::from(preferences.rituals_enabled))
+    .bind(i64::from(preferences.reduced_motion))
+    .bind(preferences.birthday_month.map(i64::from))
+    .bind(preferences.birthday_day.map(i64::from))
+    .execute(pool)
+    .await
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,5 +226,29 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rituals, 2);
+    }
+
+    #[tokio::test]
+    async fn companion_preferences_round_trip_and_validate_birthday() {
+        let pool = pool().await;
+        assert_eq!(
+            load_companion_preferences(&pool).await.unwrap(),
+            CompanionPreferences::default()
+        );
+        let saved = CompanionPreferences {
+            greetings_enabled: false,
+            rituals_enabled: true,
+            reduced_motion: true,
+            birthday_month: Some(12),
+            birthday_day: Some(31),
+        };
+        save_companion_preferences(&pool, saved).await.unwrap();
+        assert_eq!(load_companion_preferences(&pool).await.unwrap(), saved);
+        let invalid = CompanionPreferences {
+            birthday_month: Some(13),
+            birthday_day: Some(1),
+            ..saved
+        };
+        assert!(save_companion_preferences(&pool, invalid).await.is_err());
     }
 }
