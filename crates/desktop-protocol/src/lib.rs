@@ -541,6 +541,30 @@ mod tests {
     }
 
     #[test]
+    fn companion_status_request_and_reply_round_trip() {
+        let message = FromWindow::Request(51, Box::new(WindowRequest::CompanionStatus));
+        let encoded = serde_json::to_string(&message).unwrap();
+        let decoded: FromWindow = serde_json::from_str(&encoded).unwrap();
+        assert!(
+            matches!(decoded, FromWindow::Request(51, request) if matches!(*request, WindowRequest::CompanionStatus))
+        );
+        let status = model::views::companion::CompanionStatusView {
+            enabled: true,
+            state: Some("thinking".into()),
+            slot: Some("evening".into()),
+            days_together: 100,
+            special: Some("milestone:100".into()),
+            milestone: true,
+        };
+        let reply = ToWindow::answer(52, Ok(Reply::CompanionStatus(status.clone())));
+        let encoded = serde_json::to_string(&reply).unwrap();
+        let decoded: ToWindow = serde_json::from_str(&encoded).unwrap();
+        assert!(
+            matches!(&decoded, ToWindow::Answer(52, Ok(boxed)) if matches!(&**boxed, Reply::CompanionStatus(value) if value == &status))
+        );
+    }
+
+    #[test]
     fn timed_pause_request_round_trips() {
         for duration in [
             None,
