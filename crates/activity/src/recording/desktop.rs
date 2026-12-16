@@ -1,6 +1,7 @@
-use super::{achievements, input_stats};
+use super::{achievements, input_stats, wellness};
 use crate::domain::settings::ExtensionSettings;
 use crate::domain::tracking::{ActiveSessionSnapshot, TrackingStatusSnapshot};
+use crate::domain::wellness::WellnessSettings;
 use crate::{data, engine::tracking, platform};
 use data::repositories::app_settings::{commit_app_setting_mutations, AppSettingMutation};
 use futures_util::FutureExt;
@@ -46,6 +47,7 @@ struct State {
     projection: TrackingRuntimeSnapshotState,
     extensions: tokio::sync::watch::Sender<ExtensionSettings>,
     pause_deadline: tokio::sync::watch::Sender<i64>,
+    wellness: tokio::sync::watch::Sender<WellnessSettings>,
     day_start_minutes: AtomicU16,
     stopped: AtomicBool,
     changed: Box<dyn Fn() + Send + Sync>,
@@ -63,6 +65,7 @@ impl RecordingSignals {
             projection: Default::default(),
             extensions: tokio::sync::watch::channel(ExtensionSettings::default()).0,
             pause_deadline: tokio::sync::watch::channel(0).0,
+            wellness: tokio::sync::watch::channel(WellnessSettings::default()).0,
             day_start_minutes: AtomicU16::new(0),
             stopped: AtomicBool::new(false),
             changed: Box::new(changed),
@@ -93,6 +96,19 @@ impl RecordingSignals {
     }
     pub(crate) fn subscribe_pause_deadline(&self) -> tokio::sync::watch::Receiver<i64> {
         self.0.pause_deadline.subscribe()
+    }
+    /// Publish wellness reminder switches and thresholds to the scheduler.
+    pub fn set_wellness_settings(&self, settings: WellnessSettings) {
+        self.0.wellness.send_if_modified(|current| {
+            let changed = *current != settings;
+            *current = settings;
+            changed
+        });
+    }
+    pub(crate) fn subscribe_wellness_settings(
+        &self,
+    ) -> tokio::sync::watch::Receiver<WellnessSettings> {
+        self.0.wellness.subscribe()
     }
     pub fn set_day_start_minutes(&self, minutes: u16) {
         self.0.day_start_minutes.store(
@@ -240,6 +256,11 @@ impl<'runtime> Recorder<'runtime> {
                 "achievements",
                 host.clone(),
                 refresh_achievements_periodically(pool.clone()),
+            )),
+            runtime.spawn(observe_recorder_task(
+                "wellness",
+                host.clone(),
+                wellness::run(pool.clone(), host.clone()),
             )),
         ];
         let input_stats =

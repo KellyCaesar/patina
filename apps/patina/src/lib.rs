@@ -275,6 +275,7 @@ pub fn launch(
         }
     });
     signals.set_extensions(initial.extensions);
+    signals.set_wellness_settings(initial.wellness);
     signals.set_day_start_minutes(initial.day_start_minutes);
     signals.set_pause_deadline(if initial.paused {
         initial.pause_until_ms

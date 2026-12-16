@@ -1,9 +1,11 @@
-#![allow(dead_code)] // used by tests until the recording host wires the scheduler
-
 //! Wellness reminder scheduler bridging pure timers, notification gating and
 //! history persistence.
 
+use super::desktop::{RecordingSignals, TrackingHost};
+use crate::domain::day_boundary::DayBoundary;
+use crate::domain::input_usage::local_day_key_at;
 use crate::domain::notice_gate::{GateOutcome, NoticeGate, NoticeKind, UserPresence};
+use crate::domain::pause_schedule::local_minutes_of_day;
 use crate::domain::wellness::{WellnessReminder, WellnessSettings, WellnessTracker};
 use sqlx::{Pool, Sqlite};
 
@@ -48,6 +50,7 @@ pub struct WellnessRuntime {
     settings: WellnessSettings,
 }
 
+#[allow(dead_code)]
 impl WellnessRuntime {
     pub fn new(settings: WellnessSettings) -> Self {
         Self {
@@ -140,6 +143,50 @@ pub async fn persist_deliveries(
     Ok(())
 }
 
+fn host_is_active(host: &RecordingSignals) -> bool {
+    if host.tracking_paused() {
+        return false;
+    }
+    host.projection().snapshot().is_some_and(|snapshot| {
+        snapshot.status.is_tracking_active && snapshot.active_session.is_some()
+    })
+}
+
+/// Recorder supervision task: evaluate wellness timers every 30 seconds.
+pub(crate) async fn run(pool: Pool<Sqlite>, host: RecordingSignals) -> Result<(), String> {
+    let mut settings = host.subscribe_wellness_settings();
+    let mut runtime = WellnessRuntime::new(*settings.borrow());
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last = crate::platform::clock::unix_timestamp_millis_i64();
+    loop {
+        interval.tick().await;
+        if settings.has_changed().unwrap_or(false) {
+            runtime.update_settings(*settings.borrow_and_update());
+        }
+        let now = crate::platform::clock::unix_timestamp_millis_i64();
+        // Cap the delta so long sleeps never count as continuous activity.
+        let delta = now.saturating_sub(last).clamp(0, 60_000);
+        last = now;
+        let boundary = DayBoundary::from_minutes(host.day_start_minutes());
+        let day_key = local_day_key_at(now, boundary);
+        let minute = local_minutes_of_day(now).unwrap_or(0);
+        let presence = crate::platform::windows::presence::current_presence();
+        let deliveries = runtime.tick(
+            now,
+            delta,
+            host_is_active(&host),
+            &day_key,
+            minute,
+            presence,
+        );
+        if !deliveries.is_empty() {
+            if let Err(error) = persist_deliveries(&pool, &day_key, now, &deliveries).await {
+                eprintln!("persist wellness reminders: {error}");
+            }
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -577,6 +577,7 @@ impl Preferences {
             if old.day_start_minutes != next.day_start_minutes {
                 host.set_day_start_minutes(committed.day_start_minutes);
             }
+            host.set_wellness_settings(committed.wellness);
             if old.web != next.web || old.remote != next.remote {
                 live.bridges.apply(&committed);
             }
