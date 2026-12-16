@@ -108,6 +108,7 @@ impl Dispatch {
             | WindowRequest::CompanionPreferences
             | WindowRequest::SaveCompanionPreferences(_)
             | WindowRequest::RitualHistory { .. }
+            | WindowRequest::CompanionStatus
             | WindowRequest::Report(_)
             | WindowRequest::Icons(_)
             | WindowRequest::Edit(..) => Self::Parallel,
@@ -363,6 +364,17 @@ impl DesktopRequests {
                     .run(|q| async move { q.ritual_history(limit).await })
                     .await?,
             ),
+            WindowRequest::CompanionStatus => {
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|elapsed| elapsed.as_millis().min(i64::MAX as u128) as i64)
+                    .unwrap_or_default();
+                Reply::CompanionStatus(
+                    self.queries
+                        .run(|q| async move { q.companion_status(now_ms).await })
+                        .await?,
+                )
+            }
             WindowRequest::Report(period) => Reply::Report(
                 self.queries
                     .run(|q| async move { q.report(period, locale).await })

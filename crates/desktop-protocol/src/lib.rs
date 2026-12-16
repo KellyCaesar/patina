@@ -91,6 +91,7 @@ pub enum WindowRequest {
     RitualHistory {
         limit: i64,
     },
+    CompanionStatus,
     Report(model::report::ReportPeriod),
     TitleUsage(model::DataRange),
     TitleIntervals {
@@ -176,6 +177,7 @@ pub enum Reply {
     Achievements(Vec<model::views::companion::AchievementProgressView>),
     CompanionPreferences(model::views::companion::CompanionPreferencesView),
     RitualHistory(Vec<model::views::companion::RitualRecord>),
+    CompanionStatus(model::views::companion::CompanionStatusView),
     Report(model::views::report::ReportView),
     Icons(Vec<(String, String)>),
     Tools(ToolList),

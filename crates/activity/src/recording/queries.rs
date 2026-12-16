@@ -132,6 +132,45 @@ impl ActivityQueries {
             .map_err(|error| format!("load wellness history: {error}"))
     }
 
+    /// Companion status for the current local date and hour.
+    pub async fn companion_status(
+        &self,
+        now_ms: i64,
+    ) -> Result<crate::domain::views::companion::CompanionStatusView, String> {
+        use chrono::{Local, TimeZone, Timelike};
+        let preferences =
+            crate::data::repositories::companion::load_companion_preferences_view(&self.pool)
+                .await
+                .map_err(|error| format!("load companion preferences: {error}"))?;
+        let enabled = sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key = ?")
+            .bind(crate::domain::settings::COMPANION_MODE_ENABLED_KEY)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|error| format!("load companion mode: {error}"))?
+            .is_some_and(|raw| crate::domain::settings::parse_boolean_setting(&raw, false));
+        let earliest: Option<i64> = sqlx::query_scalar("SELECT MIN(start_time) FROM sessions")
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|error| format!("load first activity: {error}"))?;
+        let local = Local
+            .timestamp_millis_opt(now_ms)
+            .single()
+            .ok_or_else(|| "invalid local timestamp".to_string())?;
+        let today = local.date_naive();
+        let first_day = earliest
+            .and_then(|timestamp| Local.timestamp_millis_opt(timestamp).single())
+            .map(|value| value.date_naive())
+            .filter(|first| *first <= today)
+            .unwrap_or(today);
+        Ok(crate::domain::views::companion::companion_status(
+            today,
+            local.hour() as u8,
+            first_day,
+            enabled,
+            &preferences,
+        ))
+    }
+
     pub async fn input_stats(
         &self,
         start_ms: i64,
