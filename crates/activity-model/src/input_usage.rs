@@ -1478,4 +1478,25 @@ mod tests {
             )
         );
     }
+    #[test]
+    fn local_day_key_at_respects_custom_boundary() {
+        use chrono::TimeZone;
+        let early = chrono::Local
+            .with_ymd_and_hms(2026, 12, 16, 2, 30, 0)
+            .single()
+            .unwrap()
+            .timestamp_millis();
+        let boundary = crate::day_boundary::DayBoundary::from_hhmm(4, 0);
+        assert_eq!(local_day_key_at(early, boundary), "2026-12-15");
+        let after = chrono::Local
+            .with_ymd_and_hms(2026, 12, 16, 4, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(local_day_key_at(after, boundary), "2026-12-16");
+        assert_eq!(
+            local_day_key_at(early, crate::day_boundary::DayBoundary::default()),
+            "2026-12-16"
+        );
+    }
 }
