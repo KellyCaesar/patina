@@ -90,6 +90,16 @@ impl ActivityQueries {
             .await
     }
 
+    pub async fn input_stats(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+    ) -> Result<crate::domain::views::input_stats::InputStatsSummary, String> {
+        crate::data::repositories::input_usage::load_summary(&self.pool, start_ms, end_ms)
+            .await
+            .map_err(|error| format!("load input statistics: {error}"))
+    }
+
     pub async fn trends(
         &self,
         range: impl Into<patina_activity_model::DataRange>,

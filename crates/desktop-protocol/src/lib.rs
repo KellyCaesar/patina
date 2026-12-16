@@ -78,6 +78,10 @@ pub enum WindowRequest {
         patina_activity_model::AppPreferences,
     ),
     Trends(model::DataRange, model::SeriesKind),
+    InputStats {
+        start_ms: i64,
+        end_ms: i64,
+    },
     TitleUsage(model::DataRange),
     TitleIntervals {
         range: model::DataRange,
@@ -157,6 +161,7 @@ pub enum Reply {
     History(model::HistoryDay),
     Today(model::DaySummary),
     Recent(model::Recent),
+    InputStats(model::views::input_stats::InputStatsSummary),
     Icons(Vec<(String, String)>),
     Tools(ToolList),
     Stopping(Vec<String>),
@@ -227,6 +232,7 @@ reply_types! {
     Rules(model::ClassificationRules), Deletion(model::DeletionImpact), Preferences(model::AppPreferences),
     ClassificationUsage(std::collections::BTreeMap<String, model::ClassificationUsage>),
     Trends(model::Trends), History(model::HistoryDay), Today(model::DaySummary), Recent(model::Recent),
+    InputStats(model::views::input_stats::InputStatsSummary),
     Icons(Vec<(String,String)>), Tools(ToolList), Stopping(Vec<String>), Shortcuts(Vec<model::Shortcut>),
     Installed(tools::Installed), Notices(Vec<tools::Notice>), NoticePreferences(model::NoticePreferences),
     Panel(Vec<tools::Control>), Preview(tools::Preview),
@@ -362,6 +368,42 @@ mod tests {
             );
             assert_eq!(serde_json::to_string(&message).unwrap(), frame);
         }
+    }
+
+    #[test]
+    fn input_stats_request_and_reply_round_trip() {
+        let request = FromWindow::Request(
+            9,
+            Box::new(WindowRequest::InputStats {
+                start_ms: 1_000,
+                end_ms: 2_000,
+            }),
+        );
+        let encoded = serde_json::to_string(&request).unwrap();
+        let decoded: FromWindow = serde_json::from_str(&encoded).unwrap();
+        assert!(matches!(
+            decoded,
+            FromWindow::Request(9, request)
+                if matches!(*request, WindowRequest::InputStats { start_ms: 1_000, end_ms: 2_000 })
+        ));
+
+        let summary = model::views::input_stats::InputStatsSummary {
+            start_ms: 1_000,
+            end_ms: 2_000,
+            totals: model::views::input_stats::InputCountsView {
+                keys: 12,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let reply = ToWindow::answer(9, Ok(Reply::InputStats(summary.clone())));
+        let encoded = serde_json::to_string(&reply).unwrap();
+        let decoded: ToWindow = serde_json::from_str(&encoded).unwrap();
+        assert!(matches!(
+            decoded,
+            ToWindow::Answer(9, Ok(reply))
+                if matches!(&*reply, Reply::InputStats(value) if *value == summary)
+        ));
     }
 
     #[test]

@@ -325,6 +325,11 @@ impl DesktopRequests {
                 self.tray.behavior.set(desired);
                 Reply::Done
             }
+            WindowRequest::InputStats { start_ms, end_ms } => Reply::InputStats(
+                self.queries
+                    .run(|q| async move { q.input_stats(start_ms, end_ms).await })
+                    .await?,
+            ),
             WindowRequest::TitleUsage(range) => {
                 let last = self.recording.last_successful_sample_ms();
                 Reply::TitleUsage(
