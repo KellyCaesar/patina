@@ -83,6 +83,7 @@ pub enum WindowRequest {
         start_ms: i64,
         end_ms: i64,
     },
+    TodayInput,
     WellnessHistory {
         limit: i64,
     },

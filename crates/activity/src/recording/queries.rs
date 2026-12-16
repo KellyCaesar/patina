@@ -201,6 +201,21 @@ impl ActivityQueries {
         ))
     }
 
+    /// Input totals for the current logical day up to `now_ms`.
+    pub async fn today_input_summary(
+        &self,
+        now_ms: i64,
+        boundary_minutes: u16,
+    ) -> Result<crate::domain::views::input_stats::InputStatsSummary, String> {
+        let boundary = crate::domain::day_boundary::DayBoundary::from_minutes(boundary_minutes);
+        let (start_ms, day_end_ms) =
+            crate::domain::day_boundary::logical_day_bounds_ms(now_ms, boundary)?;
+        let end_ms = day_end_ms.min(now_ms.max(start_ms));
+        crate::data::repositories::input_usage::load_summary(&self.pool, start_ms, end_ms)
+            .await
+            .map_err(|error| format!("load today input statistics: {error}"))
+    }
+
     pub async fn input_stats(
         &self,
         start_ms: i64,

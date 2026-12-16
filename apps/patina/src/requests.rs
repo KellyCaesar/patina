@@ -104,6 +104,7 @@ impl Dispatch {
             | WindowRequest::Today
             | WindowRequest::Recent
             | WindowRequest::InputStats { .. }
+            | WindowRequest::TodayInput
             | WindowRequest::WellnessHistory { .. }
             | WindowRequest::Achievements
             | WindowRequest::CompanionPreferences
@@ -350,6 +351,16 @@ impl DesktopRequests {
                     .run(|q| async move { q.input_stats(start_ms, end_ms).await })
                     .await?,
             ),
+            WindowRequest::TodayInput => {
+                let boundary_minutes = prefs.day_start_minutes();
+                Reply::InputStats(
+                    self.queries
+                        .run(move |q| async move {
+                            q.today_input_summary(now_millis(), boundary_minutes).await
+                        })
+                        .await?,
+                )
+            }
             WindowRequest::WellnessHistory { limit } => Reply::WellnessHistory(
                 self.queries
                     .run(|q| async move { q.wellness_history(limit).await })

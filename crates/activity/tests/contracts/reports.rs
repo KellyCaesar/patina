@@ -156,3 +156,30 @@ async fn today_summary_with_custom_boundary_keeps_early_morning_in_previous_day(
     pool.close().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn today_input_summary_respects_boundary_and_current_time() -> Result<(), super::Error> {
+    let (_root, pool, queries) = queries().await?;
+    let row_time = chrono::Local
+        .with_ymd_and_hms(2026, 12, 16, 2, 0, 0)
+        .single()
+        .unwrap()
+        .timestamp_millis();
+    sqlx::query(
+        "INSERT INTO input_usage(minute_start_ms,exe_name,keys) VALUES(?1,'editor.exe',42)",
+    )
+    .bind(row_time)
+    .execute(&pool)
+    .await?;
+    let as_of = chrono::Local
+        .with_ymd_and_hms(2026, 12, 16, 5, 0, 0)
+        .single()
+        .unwrap()
+        .timestamp_millis();
+    let default_day = queries.today_input_summary(as_of, 0).await?;
+    assert_eq!(default_day.totals.keys, 42);
+    let custom_day = queries.today_input_summary(as_of, 4 * 60).await?;
+    assert_eq!(custom_day.totals.keys, 0);
+    pool.close().await;
+    Ok(())
+}
