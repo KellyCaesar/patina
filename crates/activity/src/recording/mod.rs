@@ -1,3 +1,4 @@
+pub(crate) mod achievements;
 pub(crate) mod analysis;
 pub(crate) mod classification;
 pub(crate) mod classification_rules;

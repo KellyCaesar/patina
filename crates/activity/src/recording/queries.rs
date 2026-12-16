@@ -1,4 +1,4 @@
-use super::{analysis, history, recent, report, today};
+use super::{achievements, analysis, history, recent, report, today};
 use crate::platform::title_aliases::{AliasMap, AliasProvider, LocalTitleAliases};
 use crate::{platform::clock::unix_timestamp_millis_i64, Locale};
 use sqlx::SqlitePool;
@@ -113,6 +113,11 @@ impl ActivityQueries {
     ) -> Result<(), String> {
         crate::data::repositories::companion::save_companion_preferences_view(&self.pool, value)
             .await
+    }
+
+    /// Re-evaluate achievement rules against local history and persist progress.
+    pub async fn refresh_achievements(&self, now_ms: i64) -> Result<Vec<&'static str>, String> {
+        achievements::evaluate_and_persist(&self.pool, now_ms).await
     }
 
     pub async fn achievements(
