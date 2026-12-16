@@ -84,6 +84,20 @@ pub(crate) async fn delete_sessions_before_in_pool(
         .execute(&mut *tx)
         .await
         .map_err(|error| SqliteOperationError::from_sqlx("delete historical key usage", error))?;
+    sqlx::query("DELETE FROM wellness_history WHERE fired_at_ms < ?")
+        .bind(cutoff_time)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| {
+            SqliteOperationError::from_sqlx("delete historical wellness reminders", error)
+        })?;
+    sqlx::query("DELETE FROM ritual_history WHERE day_key < ?")
+        .bind(crate::domain::input_usage::local_day_key(cutoff_time))
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| {
+            SqliteOperationError::from_sqlx("delete historical ritual records", error)
+        })?;
     sqlx::query("DELETE FROM shortcut_usage WHERE day_key < ?")
         .bind(crate::domain::input_usage::local_day_key(cutoff_time))
         .execute(&mut *tx)
