@@ -19,6 +19,12 @@ pub enum UserPresence {
 }
 
 impl UserPresence {
+    /// Whether the presence represents full-screen or presentation playback,
+    /// during which session timing should continue uninterrupted.
+    pub fn keeps_continuous_timing(self) -> bool {
+        matches!(self, Self::FullScreen | Self::Presentation)
+    }
+
     /// Whether unrelated reminders should be deferred in this state.
     pub fn suppresses_notifications(self) -> bool {
         matches!(
@@ -139,6 +145,14 @@ impl NoticeGate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fullscreen_and_presentation_keep_continuous_timing() {
+        assert!(UserPresence::FullScreen.keeps_continuous_timing());
+        assert!(UserPresence::Presentation.keeps_continuous_timing());
+        assert!(!UserPresence::Busy.keeps_continuous_timing());
+        assert!(!UserPresence::AcceptsNotifications.keeps_continuous_timing());
+    }
 
     #[test]
     fn fullscreen_and_presentation_suppress_but_quiet_time_does_not_add_rules() {
