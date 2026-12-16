@@ -10,6 +10,9 @@ pub const MORNING_END_MINUTE: u32 = 18 * 60;
 pub const EVENING_START_MINUTE: u32 = 18 * 60;
 pub const EVENING_AWAY_MS: i64 = 30 * 60_000;
 
+use crate::report::{ReportKind, ReportPeriod};
+use chrono::NaiveDate;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RitualKind {
     Morning,
@@ -94,6 +97,27 @@ impl RitualState {
 
     pub fn evening_fired(&self) -> bool {
         self.evening_done
+    }
+}
+
+/// Week start of the weekly report that should be reminded on `date`.
+/// Reminds once per report week: after `last_reminded_week_start` matches the
+/// returned value, the same report is not announced again.
+pub fn weekly_report_reminder(
+    date: NaiveDate,
+    last_reminded_week_start: Option<NaiveDate>,
+) -> Option<NaiveDate> {
+    let period = ReportPeriod::latest_available(ReportKind::Weekly, date);
+    let (week_start, _) = period.bounds();
+    (last_reminded_week_start != Some(week_start)).then_some(week_start)
+}
+
+/// Stable celebration key for milestone days together, if today is one.
+pub fn milestone_celebration(days_together: i64) -> Option<&'static str> {
+    match days_together {
+        100 => Some("milestone:100"),
+        365 => Some("milestone:365"),
+        _ => None,
     }
 }
 
@@ -230,5 +254,33 @@ mod tests {
     fn ritual_kind_keys_are_stable() {
         assert_eq!(RitualKind::Morning.key(), "morning");
         assert_eq!(RitualKind::Evening.key(), "evening");
+    }
+    #[test]
+    fn weekly_report_reminds_once_per_report_week() {
+        let tuesday = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+        assert_eq!(
+            weekly_report_reminder(tuesday, None),
+            Some(NaiveDate::from_ymd_opt(2026, 12, 7).unwrap())
+        );
+        assert_eq!(
+            weekly_report_reminder(tuesday, Some(NaiveDate::from_ymd_opt(2026, 12, 7).unwrap())),
+            None
+        );
+        let next_monday = NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
+        assert_eq!(
+            weekly_report_reminder(
+                next_monday,
+                Some(NaiveDate::from_ymd_opt(2026, 12, 7).unwrap())
+            ),
+            Some(NaiveDate::from_ymd_opt(2026, 12, 14).unwrap())
+        );
+    }
+
+    #[test]
+    fn milestone_celebration_only_matches_known_days() {
+        assert_eq!(milestone_celebration(100), Some("milestone:100"));
+        assert_eq!(milestone_celebration(365), Some("milestone:365"));
+        assert_eq!(milestone_celebration(101), None);
+        assert_eq!(milestone_celebration(0), None);
     }
 }

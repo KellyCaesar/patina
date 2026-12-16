@@ -110,6 +110,19 @@ pub fn milestone_days(days: i64) -> bool {
     matches!(days, 100 | 365)
 }
 
+/// Number of rotating daily copy entries referenced by stable keys.
+pub const DAILY_MESSAGE_COUNT: usize = 12;
+
+/// Stable key for the daily companion copy on `date`, rotating by calendar day.
+/// The UI maps the returned key to localized text; the rotation is deterministic
+/// so the same date always shows the same copy on every platform.
+pub fn daily_message_key(date: NaiveDate) -> String {
+    let ordinal = date
+        .num_days_from_ce()
+        .rem_euclid(DAILY_MESSAGE_COUNT as i32) as usize;
+    format!("companion.daily.{:02}", ordinal + 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,5 +165,26 @@ mod tests {
         assert_eq!(festival_on(date(2026, 10, 25)), None);
         assert!(special_day(date(2026, 1, 1), first, None).is_some());
         assert!(special_day(date(2026, 3, 3), first, None).is_none());
+    }
+    #[test]
+    fn daily_message_rotates_deterministically_by_calendar_day() {
+        let first = date(2026, 12, 16);
+        let again = date(2026, 12, 16);
+        assert_eq!(daily_message_key(first), daily_message_key(again));
+        let next = date(2026, 12, 17);
+        assert_ne!(daily_message_key(first), daily_message_key(next));
+        for day in 1..=366 {
+            let value = daily_message_key(first.checked_add_days(chrono::Days::new(day)).unwrap());
+            let suffix: usize = value
+                .rsplit('.')
+                .next()
+                .and_then(|part| part.parse().ok())
+                .unwrap();
+            assert!((1..=DAILY_MESSAGE_COUNT).contains(&suffix));
+        }
+        let leap_cycle = date(2026, 12, 16)
+            .checked_add_days(chrono::Days::new(DAILY_MESSAGE_COUNT as u64))
+            .unwrap();
+        assert_eq!(daily_message_key(first), daily_message_key(leap_cycle));
     }
 }
