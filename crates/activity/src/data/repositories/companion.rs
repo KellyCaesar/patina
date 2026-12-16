@@ -378,5 +378,22 @@ mod tests {
             ..saved
         };
         assert!(save_companion_preferences(&pool, invalid).await.is_err());
+        let view = crate::domain::views::companion::CompanionPreferencesView {
+            greetings_enabled: false,
+            reduced_motion: true,
+            birthday_month: Some(6),
+            birthday_day: Some(18),
+            ..Default::default()
+        };
+        save_companion_preferences_view(&pool, view).await.unwrap();
+        assert_eq!(load_companion_preferences_view(&pool).await.unwrap(), view);
+        let invalid_view = crate::domain::views::companion::CompanionPreferencesView {
+            birthday_month: Some(0),
+            birthday_day: Some(10),
+            ..view
+        };
+        assert!(save_companion_preferences_view(&pool, invalid_view)
+            .await
+            .is_err());
     }
 }
