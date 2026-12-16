@@ -23,6 +23,8 @@ pub mod windows {
     pub mod notification_sound;
     #[cfg(feature = "sampling")]
     pub mod packaged_app;
+    #[cfg(feature = "sampling")]
+    pub mod presence;
     pub mod process;
     #[cfg(feature = "sampling")]
     pub mod resource;
